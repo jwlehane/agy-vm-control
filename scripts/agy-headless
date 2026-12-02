@@ -1,0 +1,83 @@
+#!/usr/bin/env bash
+# scripts/agy-headless — Portable lightweight-MCP wrapper for headless Antigravity CLI.
+#
+# - Enforces V8 heap ceiling (NODE_OPTIONS=--max-old-space-size=${AGY_HEAP_CAP_MB:-3072}).
+# - Runs headless `agy` against an isolated ~/.local/share/agy-headless-home profile
+#   so auth, SSH, Git, and core skills stay intact WITHOUT spawning chrome-devtools-mcp,
+#   headless Chrome, or heavy stdio npx MCP trees.
+# - Set AGY_ENABLE_CHROME_MCP=1 (or AGY_HEADLESS_FULL_MCP=1) to opt in to full MCPs.
+set -euo pipefail
+
+REAL_HOME="${AGY_CONTROL_USER_HOME:-$HOME}"
+HEADLESS_HOME="${AGY_HEADLESS_HOME:-$REAL_HOME/.local/share/agy-headless-home}"
+HEAP_MB="${AGY_HEAP_CAP_MB:-3072}"
+AGY_BIN="$(command -v agy || echo "$REAL_HOME/.local/bin/agy")"
+
+export NODE_OPTIONS="${NODE_OPTIONS:---max-old-space-size=${HEAP_MB}}"
+export PATH="$REAL_HOME/.local/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin:${PATH:-}"
+
+if [[ "${AGY_ENABLE_CHROME_MCP:-0}" == "1" || "${AGY_HEADLESS_FULL_MCP:-0}" == "1" ]]; then
+    export HOME="$REAL_HOME"
+    exec "$AGY_BIN" "$@"
+fi
+
+mkdir -p "$HEADLESS_HOME/.gemini/config" "$HEADLESS_HOME/.gemini/extensions"
+
+for item in .ssh .gitconfig .config .local .jlc_role .bashrc .profile .bash_aliases projects Downloads logs; do
+    if [[ -e "$REAL_HOME/$item" && ! -L "$HEADLESS_HOME/$item" ]]; then
+        rm -rf "${HEADLESS_HOME:?}/$item"
+        ln -s "$REAL_HOME/$item" "$HEADLESS_HOME/$item"
+    fi
+done
+
+for gitem in GEMINI.md antigravity-cli; do
+    if [[ -e "$REAL_HOME/.gemini/$gitem" && ! -L "$HEADLESS_HOME/.gemini/$gitem" ]]; then
+        rm -rf "${HEADLESS_HOME:?}/.gemini/$gitem"
+        ln -s "$REAL_HOME/.gemini/$gitem" "$HEADLESS_HOME/.gemini/$gitem"
+    fi
+done
+
+for citem in plugins projects; do
+    if [[ -e "$REAL_HOME/.gemini/config/$citem" && ! -L "$HEADLESS_HOME/.gemini/config/$citem" ]]; then
+        rm -rf "${HEADLESS_HOME:?}/.gemini/config/$citem"
+        ln -s "$REAL_HOME/.gemini/config/$citem" "$HEADLESS_HOME/.gemini/config/$citem"
+    fi
+done
+
+printf '{}\n' > "$HEADLESS_HOME/.gemini/settings.json"
+printf '{\n  "mcpServers": {}\n}\n' > "$HEADLESS_HOME/.gemini/config/mcp_config.json"
+
+python3 - "$REAL_HOME/.gemini/config/config.json" "$HEADLESS_HOME/.gemini/config/config.json" << 'PYEOF'
+import json, os, socket, sys
+
+src_path, dst_path = sys.argv[1], sys.argv[2]
+default_host = os.environ.get("AGY_REMOTE_NAME") or socket.gethostname().split(".")[0]
+user_settings = {"cliRemoteControlHostname": default_host, "useAiCredits": True}
+plugins_out = {}
+
+if os.path.isfile(src_path):
+    try:
+        with open(src_path, "r", encoding="utf-8") as f:
+            src = json.load(f)
+        if isinstance(src.get("userSettings"), dict):
+            user_settings = src["userSettings"]
+        if isinstance(src.get("plugins"), dict):
+            for name in src["plugins"]:
+                # Keep lightweight skill-only bundles; disable MCP-spawning plugins in headless mode
+                keep = name in ("conductor", "google-antigravity-sdk", "modern-web-guidance-plugin")
+                plugins_out[name] = {"enabled": keep}
+    except Exception:
+        pass
+
+for heavy in ("chrome-devtools-mcp", "chrome-devtools-plugin", "cloud-run", "firebase", "gemini-cli-jules", "google-workspace", "nanobanana", "ralph", "swarm"):
+    plugins_out.setdefault(heavy, {"enabled": False})
+
+tmp_path = dst_path + ".tmp"
+with open(tmp_path, "w", encoding="utf-8") as f:
+    json.dump({"plugins": plugins_out, "userSettings": user_settings}, f, indent=2)
+os.chmod(tmp_path, 0o600)
+os.replace(tmp_path, dst_path)
+PYEOF
+
+export HOME="$HEADLESS_HOME"
+exec "$AGY_BIN" "$@"

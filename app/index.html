@@ -1,0 +1,1450 @@
+<!doctype html>
+<!--
+  Provenance:
+  - Assistant Involvement: Created & enhanced with Google Antigravity Assistant
+  - Timestamp: 2026-12-02T03:10:00Z
+  - Origin Host: jlc-googlebook
+  - Conversation ID: 678e3208-1fda-4046-b959-7e63daab5374
+-->
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#0f172a">
+  <title>AGY &amp; VM Memory Control</title>
+  <link rel="icon" href="/icon.svg" type="image/svg+xml">
+  <link rel="manifest" href="/manifest.webmanifest">
+  <style>
+    @property --value {
+      syntax: '<number>';
+      inherits: true;
+      initial-value: 0;
+    }
+
+    :root {
+      color-scheme: dark light;
+      --bg: #0b1120;
+      --surface: #111827;
+      --surface-elevated: #1e293b;
+      --border: #334155;
+      --text: #f8fafc;
+      --muted: #94a3b8;
+      --accent: #38bdf8;
+      --ok: #10b981;
+      --warn: #f59e0b;
+      --danger: #ef4444;
+      --track: #1e293b;
+      --radius: 14px;
+      --ring-size: 110px;
+      --ring-thickness: 12px;
+      --font-sans: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      --font-mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+    }
+
+    @media (prefers-color-scheme: light) {
+      :root {
+        --bg: #f1f5f9;
+        --surface: #ffffff;
+        --surface-elevated: #f8fafc;
+        --border: #cbd5e1;
+        --text: #0f172a;
+        --muted: #475569;
+        --accent: #0284c7;
+        --ok: #059669;
+        --warn: #d97706;
+        --danger: #dc2626;
+        --track: #e2e8f0;
+      }
+    }
+
+    *, *::before, *::after {
+      box-sizing: border-box;
+    }
+
+    html {
+      scroll-behavior: smooth;
+    }
+
+    body {
+      margin: 0;
+      min-block-size: 100dvh;
+      background: var(--bg);
+      color: var(--text);
+      font-family: var(--font-sans);
+      line-height: 1.45;
+      padding-block: 1rem 1.75rem;
+      padding-inline: clamp(0.75rem, 2.5vw, 2rem);
+    }
+
+    .shell {
+      max-inline-size: 1240px;
+      margin-inline: auto;
+      display: grid;
+      gap: 1rem;
+    }
+
+    header.topbar {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: safe center;
+      gap: 0.75rem;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      padding-block: 0.75rem;
+      padding-inline: 1rem;
+    }
+
+    .brand {
+      display: flex;
+      align-items: safe center;
+      gap: 0.75rem;
+      min-inline-size: 0;
+      flex: 1 1 200px;
+    }
+
+    .brand img {
+      display: block;
+      inline-size: 36px;
+      block-size: 36px;
+      flex: 0 0 auto;
+    }
+
+    .brand h1 {
+      margin: 0;
+      font-size: clamp(0.98rem, 1.8vw, 1.22rem);
+      line-height: 1.2;
+      white-space: nowrap;
+      overflow: clip;
+      text-overflow: ellipsis;
+    }
+
+    .brand p {
+      margin: 0.1rem 0 0;
+      font-size: 0.78rem;
+      color: var(--muted);
+      white-space: nowrap;
+      overflow: clip;
+      text-overflow: ellipsis;
+    }
+
+    .topbar-meta {
+      margin-inline-start: auto;
+      display: flex;
+      flex-wrap: wrap;
+      align-items: safe center;
+      gap: 0.45rem;
+    }
+
+    .pill {
+      display: inline-flex;
+      align-items: safe center;
+      gap: 0.4rem;
+      padding-block: 0.32rem;
+      padding-inline: 0.72rem;
+      border-radius: 999px;
+      font-size: 0.78rem;
+      font-weight: 600;
+      font-family: inherit;
+      border: 1px solid var(--border);
+      background: var(--surface-elevated);
+      color: var(--text);
+      white-space: nowrap;
+    }
+
+    button.pill-btn {
+      appearance: none;
+      cursor: pointer;
+      transition: transform 0.1s ease, filter 0.15s ease;
+    }
+
+    button.pill-btn:hover {
+      filter: brightness(1.1);
+    }
+
+    button.pill-btn:active {
+      transform: translateY(1px);
+    }
+
+    .pill[data-tone="ok"] {
+      border-color: color-mix(in srgb, var(--ok) 45%, var(--border));
+      background: color-mix(in srgb, var(--ok) 12%, var(--surface-elevated));
+      color: var(--ok);
+    }
+
+    .pill[data-tone="warn"] {
+      border-color: color-mix(in srgb, var(--warn) 55%, var(--border));
+      background: color-mix(in srgb, var(--warn) 14%, var(--surface-elevated));
+      color: var(--warn);
+    }
+
+    .pill[data-tone="danger"] {
+      border-color: color-mix(in srgb, var(--danger) 60%, var(--border));
+      background: color-mix(in srgb, var(--danger) 16%, var(--surface-elevated));
+      color: var(--danger);
+    }
+
+    .dot {
+      inline-size: 8px;
+      block-size: 8px;
+      border-radius: 50%;
+      background: currentColor;
+      flex: 0 0 auto;
+    }
+
+    .pill[data-has-open="true"] .dot {
+      box-shadow: 0 0 0 3px color-mix(in srgb, currentColor 28%, transparent);
+    }
+
+    /* Top 3 Gauges Grid — zero horizontal overflow on skinny windows */
+    .gauges-grid {
+      display: grid;
+      inline-size: 100%;
+      grid-template-columns: repeat(auto-fit, minmax(min(100%, 260px), 1fr));
+      gap: 0.85rem;
+    }
+
+    .card {
+      container: metric-card / inline-size;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      padding: 1rem;
+      display: grid;
+      gap: 0.75rem;
+      align-content: start;
+      min-inline-size: 0;
+      transition: box-shadow 0.3s ease, border-color 0.3s ease;
+    }
+
+    .card.flash-focus {
+      border-color: var(--accent);
+      box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 40%, transparent);
+    }
+
+    .card-header {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: safe center;
+      gap: 0.45rem;
+      min-inline-size: 0;
+    }
+
+    .card-header h2 {
+      margin: 0;
+      font-size: 0.92rem;
+      font-weight: 650;
+    }
+
+    .card-header .sub {
+      margin-inline-start: auto;
+      font-size: 0.74rem;
+      font-family: var(--font-mono);
+      color: var(--muted);
+    }
+
+    .header-controls {
+      margin-inline-start: auto;
+      display: flex;
+      flex-wrap: wrap;
+      align-items: safe center;
+      gap: 0.4rem;
+    }
+
+    .gauge-row {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: safe center;
+      gap: 0.9rem;
+    }
+
+    .progress-ring-wrapper {
+      position: relative;
+      display: grid;
+      place-items: center;
+      flex: 0 0 auto;
+    }
+
+    progress.progress-ring {
+      --size: var(--ring-size);
+      --thickness: var(--ring-thickness);
+      --track-color: var(--track);
+      --fill-color: var(--ok);
+      --value: attr(value type(<number>));
+      inline-size: var(--size);
+      block-size: var(--size);
+      appearance: none;
+      -webkit-appearance: none;
+      border-radius: 50%;
+      background: conic-gradient(
+        var(--fill-color) calc(var(--value) * 1%),
+        var(--track-color) 0
+      );
+      background-clip: border-area;
+      border: var(--thickness) solid transparent;
+      background-origin: border-box;
+      transition: --value 0s ease-in-out;
+    }
+
+    @media (prefers-reduced-motion: no-preference) {
+      progress.progress-ring {
+        transition-duration: 0.4s;
+      }
+    }
+
+    progress.progress-ring::-webkit-progress-bar,
+    progress.progress-ring::-webkit-progress-value {
+      display: none;
+      background: none;
+    }
+
+    progress.progress-ring::-moz-progress-bar {
+      display: none;
+      background: none;
+    }
+
+    @supports not (background-clip: border-area) {
+      progress.progress-ring {
+        mask-image: radial-gradient(
+          transparent calc(50% - var(--thickness)),
+          black calc(50% - var(--thickness) + 0.5px)
+        );
+        -webkit-mask-image: radial-gradient(
+          transparent calc(50% - var(--thickness)),
+          black calc(50% - var(--thickness) + 0.5px)
+        );
+        border: 0;
+      }
+    }
+
+    @media (forced-colors: active) {
+      progress.progress-ring {
+        forced-color-adjust: none;
+        --fill-color: CanvasText;
+        --track-color: Canvas;
+      }
+    }
+
+    .progress-ring-content {
+      position: absolute;
+      text-align: center;
+      line-height: 1.1;
+    }
+
+    .progress-ring-content strong {
+      display: block;
+      font-size: 1.15rem;
+      font-family: var(--font-mono);
+    }
+
+    .progress-ring-content span {
+      font-size: 0.68rem;
+      color: var(--muted);
+    }
+
+    .gauge-stats {
+      flex: 1 1 120px;
+      min-inline-size: 0;
+      display: grid;
+      gap: 0.28rem;
+      font-size: 0.8rem;
+    }
+
+    .stat-line {
+      display: flex;
+      justify-content: space-between;
+      gap: 0.4rem;
+      border-block-end: 1px dashed color-mix(in srgb, var(--border) 60%, transparent);
+      padding-block-end: 0.16rem;
+    }
+
+    .stat-line span:first-child {
+      color: var(--muted);
+      white-space: nowrap;
+    }
+
+    .stat-line code {
+      font-family: var(--font-mono);
+      font-weight: 600;
+      text-align: end;
+    }
+
+    .sparkline-wrap {
+      display: grid;
+      gap: 0.25rem;
+    }
+
+    .sparkline-svg {
+      display: block;
+      inline-size: 100%;
+      block-size: 48px;
+      background: var(--surface-elevated);
+      border-radius: 8px;
+      border: 1px solid var(--border);
+    }
+
+    .main-grid {
+      display: grid;
+      inline-size: 100%;
+      grid-template-columns: repeat(auto-fit, minmax(min(100%, 340px), 1fr));
+      gap: 0.85rem;
+    }
+
+    /* =========================================================================
+       LONG-AND-SKINNY APP WINDOW MODES (Auto-Responsive + Manual Strip Toggle)
+       1. Wide & Short Horizontal Ribbon (@media max-height: 440px)
+       2. Tall & Narrow Vertical Side-Dock (@media max-width: 540px)
+       3. Explicit Strip Mode (body[data-strip="true"])
+       ========================================================================= */
+    @media (max-height: 440px), (max-width: 540px) {
+      :root {
+        --ring-size: 74px;
+        --ring-thickness: 9px;
+        --radius: 10px;
+      }
+      body {
+        padding-block: 0.45rem 0.9rem;
+        padding-inline: 0.55rem;
+      }
+      .shell {
+        gap: 0.55rem;
+      }
+      header.topbar {
+        padding-block: 0.42rem;
+        padding-inline: 0.65rem;
+        gap: 0.45rem;
+      }
+      .brand img {
+        inline-size: 26px;
+        block-size: 26px;
+      }
+      .brand p {
+        display: none;
+      }
+      .brand h1 {
+        font-size: 0.9rem;
+      }
+      .card {
+        padding: 0.65rem 0.75rem;
+        gap: 0.45rem;
+      }
+      .card-header h2 {
+        font-size: 0.82rem;
+      }
+      .progress-ring-content strong {
+        font-size: 0.92rem;
+      }
+      .progress-ring-content span {
+        font-size: 0.6rem;
+      }
+      .gauge-row {
+        gap: 0.65rem;
+        flex-wrap: nowrap;
+      }
+      .gauge-stats {
+        font-size: 0.73rem;
+        gap: 0.16rem;
+      }
+      .sparkline-svg {
+        block-size: 28px;
+      }
+    }
+
+    @media (min-width: 680px) and (max-height: 440px) {
+      .gauges-grid {
+        grid-template-columns: repeat(3, minmax(0, 1fr));
+      }
+    }
+
+    body[data-strip="true"] {
+      --ring-size: 72px;
+      --ring-thickness: 9px;
+      padding-block: 0.45rem;
+      padding-inline: 0.55rem;
+    }
+
+    body[data-strip="true"] .shell {
+      gap: 0.5rem;
+    }
+
+    body[data-strip="true"] header.topbar {
+      padding-block: 0.4rem;
+      padding-inline: 0.65rem;
+    }
+
+    body[data-strip="true"] .brand p,
+    body[data-strip="true"] .sparkline-wrap,
+    body[data-strip="true"] .below-fold {
+      display: none;
+    }
+
+    body[data-strip="true"] .card {
+      padding: 0.6rem 0.75rem;
+      gap: 0.4rem;
+    }
+
+    body[data-strip="true"] .progress-ring-content strong {
+      font-size: 0.9rem;
+    }
+
+    /* Scrollable Dynamic Issues & Resolutions Feed */
+    .issues-feed {
+      display: grid;
+      gap: 0.6rem;
+      max-block-size: 440px;
+      overflow-y: auto;
+      scrollbar-gutter: stable;
+      overscroll-behavior: contain;
+      padding-inline-end: 0.2rem;
+    }
+
+    .checks-list {
+      display: grid;
+      gap: 0.55rem;
+    }
+
+    .issue-card {
+      display: grid;
+      gap: 0.45rem;
+      padding: 0.75rem 0.85rem;
+      border-radius: 10px;
+      background: var(--surface-elevated);
+      border: 1px solid var(--border);
+    }
+
+    .issue-card[data-status="open"][data-severity="warn"] {
+      border-inline-start: 4px solid var(--warn);
+    }
+
+    .issue-card[data-status="open"][data-severity="danger"] {
+      border-inline-start: 4px solid var(--danger);
+    }
+
+    .issue-card[data-status="resolved"] {
+      border-inline-start: 4px solid var(--ok);
+      opacity: 0.92;
+    }
+
+    .issue-top {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: safe center;
+      gap: 0.45rem;
+    }
+
+    .issue-title {
+      flex: 1 1 180px;
+      min-inline-size: 0;
+      font-size: 0.85rem;
+      font-weight: 650;
+      margin: 0;
+    }
+
+    .issue-detail {
+      font-size: 0.76rem;
+      color: var(--muted);
+      margin: 0;
+      font-family: var(--font-mono);
+      overflow-wrap: anywhere;
+    }
+
+    .issue-resolution {
+      font-size: 0.76rem;
+      color: var(--ok);
+      margin: 0;
+      font-family: var(--font-mono);
+      overflow-wrap: anywhere;
+    }
+
+    .issue-foot {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: safe center;
+      gap: 0.5rem;
+      font-size: 0.72rem;
+      color: var(--muted);
+      font-family: var(--font-mono);
+    }
+
+    .issue-actions {
+      margin-inline-start: auto;
+      display: flex;
+      align-items: safe center;
+      gap: 0.4rem;
+    }
+
+    .empty-feed {
+      padding: 1.25rem 0.9rem;
+      text-align: center;
+      border-radius: 10px;
+      border: 1px dashed var(--border);
+      color: var(--muted);
+      font-size: 0.83rem;
+    }
+
+    details.guardrails-drawer {
+      border-block-start: 1px solid var(--border);
+      padding-block-start: 0.6rem;
+      font-size: 0.78rem;
+    }
+
+    details.guardrails-drawer summary {
+      cursor: pointer;
+      color: var(--muted);
+      font-weight: 600;
+      user-select: none;
+    }
+
+    .guardrails-pills {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 0.4rem;
+      margin-block-start: 0.5rem;
+    }
+
+    .check-item {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: safe center;
+      gap: 0.6rem;
+      padding: 0.65rem 0.8rem;
+      border-radius: 10px;
+      background: var(--surface-elevated);
+      border: 1px solid var(--border);
+    }
+
+    .check-body {
+      flex: 1 1 180px;
+      min-inline-size: 0;
+    }
+
+    .check-title {
+      font-size: 0.84rem;
+      font-weight: 600;
+      margin: 0;
+    }
+
+    .check-detail {
+      font-size: 0.75rem;
+      color: var(--muted);
+      margin: 0.12rem 0 0;
+      font-family: var(--font-mono);
+      overflow-wrap: anywhere;
+    }
+
+    .actions-grid {
+      display: grid;
+      inline-size: 100%;
+      grid-template-columns: repeat(auto-fit, minmax(min(100%, 200px), 1fr));
+      gap: 0.65rem;
+    }
+
+    button.btn {
+      appearance: none;
+      border: 1px solid var(--border);
+      background: var(--surface-elevated);
+      color: var(--text);
+      border-radius: 10px;
+      padding: 0.65rem 0.85rem;
+      font-family: inherit;
+      font-size: 0.82rem;
+      font-weight: 600;
+      cursor: pointer;
+      text-align: start;
+      display: grid;
+      gap: 0.18rem;
+      transition: border-color 0.15s ease, transform 0.1s ease;
+    }
+
+    button.btn:hover:not(:disabled) {
+      border-color: var(--accent);
+    }
+
+    button.btn:active:not(:disabled) {
+      transform: translateY(1px);
+    }
+
+    button.btn:disabled {
+      opacity: 0.55;
+      cursor: wait;
+    }
+
+    button.btn.btn-primary {
+      background: color-mix(in srgb, var(--accent) 16%, var(--surface-elevated));
+      border-color: color-mix(in srgb, var(--accent) 55%, var(--border));
+    }
+
+    button.btn small {
+      font-weight: 400;
+      font-size: 0.72rem;
+      color: var(--muted);
+      font-family: var(--font-mono);
+    }
+
+    .btn-inline {
+      padding: 0.32rem 0.65rem !important;
+      font-size: 0.76rem !important;
+      border-radius: 8px !important;
+      display: inline-flex !important;
+      align-items: safe center;
+      gap: 0.3rem;
+      white-space: nowrap;
+    }
+
+    .btn-inline[aria-pressed="true"] {
+      border-color: var(--accent) !important;
+      color: var(--accent) !important;
+    }
+
+    .btn-ghost {
+      background: transparent !important;
+      color: var(--muted) !important;
+      padding: 0.22rem 0.5rem !important;
+      font-size: 0.72rem !important;
+      border-radius: 6px !important;
+    }
+
+    .btn-ghost:hover:not(:disabled) {
+      color: var(--text) !important;
+    }
+
+    .filter-chip {
+      padding: 0.22rem 0.55rem !important;
+      font-size: 0.72rem !important;
+      border-radius: 999px !important;
+    }
+
+    .table-wrap {
+      overflow-x: auto;
+      scrollbar-gutter: stable;
+    }
+
+    table {
+      inline-size: 100%;
+      border-collapse: collapse;
+      font-size: 0.78rem;
+    }
+
+    th, td {
+      padding: 0.44rem 0.55rem;
+      border-block-end: 1px solid var(--border);
+      text-align: start;
+    }
+
+    th {
+      color: var(--muted);
+      font-weight: 600;
+      font-size: 0.72rem;
+      text-transform: uppercase;
+      letter-spacing: 0.03em;
+    }
+
+    td.mono {
+      font-family: var(--font-mono);
+    }
+
+    td.cmd-cell {
+      max-inline-size: 460px;
+      overflow-wrap: anywhere;
+      font-family: var(--font-mono);
+      font-size: 0.74rem;
+    }
+
+    /* Native Modal Dialogs (Console & Help Menu) */
+    dialog.app-dialog {
+      inline-size: min(860px, 95dvw);
+      max-block-size: 88dvh;
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      background: var(--surface);
+      color: var(--text);
+      padding: 0;
+    }
+
+    dialog.app-dialog::backdrop {
+      background: rgba(2, 6, 23, 0.72);
+      backdrop-filter: blur(3px);
+    }
+
+    .dialog-inner {
+      display: grid;
+      grid-template-rows: auto 1fr auto;
+      max-block-size: 88dvh;
+    }
+
+    .dialog-head, .dialog-foot {
+      display: flex;
+      align-items: safe center;
+      gap: 0.75rem;
+      padding: 0.8rem 1.1rem;
+      border-block-end: 1px solid var(--border);
+    }
+
+    .dialog-foot {
+      border-block-end: 0;
+      border-block-start: 1px solid var(--border);
+    }
+
+    .dialog-head h3 {
+      margin: 0;
+      font-size: 0.95rem;
+    }
+
+    .dialog-close {
+      margin-inline-start: auto;
+    }
+
+    pre#action-output {
+      margin: 0;
+      padding: 0.95rem 1.1rem;
+      background: #050811;
+      color: #e2e8f0;
+      font-family: var(--font-mono);
+      font-size: 0.77rem;
+      overflow-y: auto;
+      scrollbar-gutter: stable;
+      overscroll-behavior: contain;
+      white-space: pre-wrap;
+      overflow-wrap: anywhere;
+      min-block-size: 200px;
+    }
+
+    .help-body {
+      padding: 1rem 1.15rem;
+      overflow-y: auto;
+      scrollbar-gutter: stable;
+      overscroll-behavior: contain;
+      display: grid;
+      gap: 1rem;
+      font-size: 0.84rem;
+    }
+
+    .help-section {
+      background: var(--surface-elevated);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 0.85rem 1rem;
+    }
+
+    .help-section h4 {
+      margin: 0 0 0.45rem;
+      font-size: 0.9rem;
+      color: var(--accent);
+    }
+
+    .help-section p, .help-section ul {
+      margin: 0.35rem 0;
+    }
+
+    .help-section ul {
+      padding-inline-start: 1.2rem;
+      display: grid;
+      gap: 0.3rem;
+    }
+
+    .help-section code, kbd {
+      font-family: var(--font-mono);
+      font-size: 0.77rem;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 5px;
+      padding: 0.08rem 0.35rem;
+    }
+
+    footer.provenance {
+      font-size: 0.72rem;
+      color: var(--muted);
+      text-align: center;
+      padding-block-start: 0.3rem;
+      font-family: var(--font-mono);
+    }
+  </style>
+</head>
+<body>
+  <div class="shell">
+    <header class="topbar">
+      <div class="brand">
+        <img src="/icon.svg" alt="AGY Control">
+        <div>
+          <h1>AGY &amp; VM Memory Control</h1>
+          <p id="host-subtitle">Live OOM Guardrails, Issue Ledger &amp; Script Runner</p>
+        </div>
+      </div>
+      <div class="topbar-meta">
+        <button type="button" class="pill pill-btn" id="overall-badge" data-tone="ok" data-has-open="false" title="Jump to Recent Issues &amp; Resolutions">
+          <span class="dot"></span>
+          <span id="overall-text">Checking...</span>
+        </button>
+        <button type="button" class="btn btn-inline" id="strip-btn" aria-pressed="false" title="Toggle 3-Widget Strip Mode (s)">◫ Strip</button>
+        <button type="button" class="btn btn-inline" id="refresh-btn" title="Refresh now (r)">↻</button>
+        <button type="button" class="btn btn-inline" commandfor="log-dialog" command="show-modal" id="open-log-btn" title="Open Script Console">Console</button>
+        <button type="button" class="btn btn-inline" commandfor="help-dialog" command="show-modal" id="open-help-btn" title="Open Help Guide (?)">? Help</button>
+      </div>
+    </header>
+
+    <section class="gauges-grid" aria-label="Top 3 VM Memory and Service Widgets">
+      <article class="card">
+        <div class="card-header">
+          <h2>VM RAM Pressure</h2>
+          <span class="sub" id="ram-sub">-- / -- GiB</span>
+        </div>
+        <div class="gauge-row">
+          <div class="progress-ring-wrapper">
+            <progress id="ram-ring" value="0" max="100" aria-label="VM RAM usage percentage" class="progress-ring"></progress>
+            <div class="progress-ring-content" aria-hidden="true">
+              <strong id="ram-pct">0%</strong>
+              <span>Used</span>
+            </div>
+          </div>
+          <div class="gauge-stats">
+            <div class="stat-line"><span>Available</span><code id="ram-avail">--</code></div>
+            <div class="stat-line"><span>Committed</span><code id="ram-commit">--</code></div>
+            <div class="stat-line"><span>PSI avg10</span><code id="ram-psi">0.00%</code></div>
+            <div class="stat-line"><span>Load Avg</span><code id="sys-load">--</code></div>
+          </div>
+        </div>
+        <div class="sparkline-wrap">
+          <svg class="sparkline-svg" id="ram-sparkline" viewBox="0 0 300 48" preserveAspectRatio="none" role="img" aria-label="Rolling RAM utilization trend">
+            <polyline id="spark-line" fill="none" stroke="#38bdf8" stroke-width="2" points="0,44 300,44"/>
+          </svg>
+        </div>
+      </article>
+
+      <article class="card">
+        <div class="card-header">
+          <h2>Swap Anti-OOM</h2>
+          <span class="sub" id="swap-sub">-- / -- GiB</span>
+        </div>
+        <div class="gauge-row">
+          <div class="progress-ring-wrapper">
+            <progress id="swap-ring" value="0" max="100" aria-label="Swap usage percentage" class="progress-ring"></progress>
+            <div class="progress-ring-content" aria-hidden="true">
+              <strong id="swap-pct">0%</strong>
+              <span>Swap</span>
+            </div>
+          </div>
+          <div class="gauge-stats">
+            <div class="stat-line"><span>Disk Swap</span><code id="swap-nvme">--</code></div>
+            <div class="stat-line"><span>zram0</span><code id="swap-zram">--</code></div>
+            <div class="stat-line"><span>Swap Free</span><code id="swap-free">--</code></div>
+            <div class="stat-line"><span>Swappiness</span><code id="swap-ness">--</code></div>
+          </div>
+        </div>
+      </article>
+
+      <article class="card">
+        <div class="card-header">
+          <h2>Headless Cgroup</h2>
+          <span class="sub" id="cg-sub">Cap: --</span>
+        </div>
+        <div class="gauge-row">
+          <div class="progress-ring-wrapper">
+            <progress id="cg-ring" value="0" max="100" aria-label="Headless service cgroup usage vs max" class="progress-ring"></progress>
+            <div class="progress-ring-content" aria-hidden="true">
+              <strong id="cg-pct">0%</strong>
+              <span>of Max</span>
+            </div>
+          </div>
+          <div class="gauge-stats">
+            <div class="stat-line"><span>Current RSS</span><code id="cg-cur">--</code></div>
+            <div class="stat-line"><span>High / Max</span><code id="cg-caps">--</code></div>
+            <div class="stat-line"><span>Child MCPs</span><code id="cg-mcps">0</code></div>
+            <div class="stat-line"><span id="slot4-label">Daemon</span><code id="slot4-value">--</code></div>
+          </div>
+        </div>
+      </article>
+    </section>
+
+    <section class="main-grid below-fold">
+      <article class="card" id="issues-card">
+        <div class="card-header">
+          <h2>Recent Issues &amp; Resolutions</h2>
+          <div class="header-controls">
+            <button type="button" class="btn btn-inline filter-chip" id="filter-open-btn" aria-pressed="false">Open Only</button>
+            <button type="button" class="btn btn-inline btn-ghost" id="clear-resolved-btn" hidden>Clear Resolved</button>
+          </div>
+        </div>
+        <div class="issues-feed" id="issues-container" aria-live="polite"></div>
+        <details class="guardrails-drawer">
+          <summary id="guardrails-summary">🛡 Baseline OOM Guardrails (--/-- active)</summary>
+          <div class="guardrails-pills" id="guardrails-container"></div>
+        </details>
+      </article>
+
+      <article class="card">
+        <div class="card-header">
+          <h2>Custom AGY &amp; VM Script Actions</h2>
+          <span class="sub">1-Click Safe Runner</span>
+        </div>
+        <div class="actions-grid">
+          <button type="button" class="btn btn-primary" data-action="reap">
+            <span>🧹 Reap Orphans &amp; Chrome Hogs</span>
+            <small>Kill stopped T-state &amp; leaked MCPs</small>
+          </button>
+          <button type="button" class="btn" data-action="restart-rc">
+            <span>🔄 Restart Headless Daemon</span>
+            <small>systemctl --user restart daemon</small>
+          </button>
+          <button type="button" class="btn" data-action="board-check" id="btn-board-check">
+            <span>📋 Live Kanban Status</span>
+            <small>board whoami + ready queue</small>
+          </button>
+          <button type="button" class="btn" data-action="daemon-logs" id="btn-daemon-logs" hidden>
+            <span>📜 Headless Service Logs</span>
+            <small>journalctl --user -n 35</small>
+          </button>
+          <button type="button" class="btn" data-action="audit">
+            <span>🩺 Full VM Diagnostic Audit</span>
+            <small>RAM, PSI, disk &amp; MCP report</small>
+          </button>
+          <button type="button" class="btn" data-action="prune-check">
+            <span>🗂️ Transcript &amp; Extension Size</span>
+            <small>Check ~/.gemini footprint</small>
+          </button>
+          <button type="button" class="btn" data-action="agy-sync-dry" id="btn-agy-sync">
+            <span>☁️ Check AGY Add-on Sync</span>
+            <small>agy-sync --dry-run</small>
+          </button>
+        </div>
+        <div class="card-header" style="margin-block-start: 0.35rem;">
+          <h2>Active Antigravity Trees</h2>
+          <span class="sub" id="agy-tree-count">0 sessions</span>
+        </div>
+        <div class="checks-list" id="agy-trees-container"></div>
+      </article>
+    </section>
+
+    <article class="card below-fold">
+      <div class="card-header">
+        <h2>Top VM Memory Consumers</h2>
+        <span class="sub" id="updated-at">--</span>
+      </div>
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th>PID</th>
+              <th>TTY</th>
+              <th>State</th>
+              <th>RSS</th>
+              <th>%MEM</th>
+              <th>Command</th>
+            </tr>
+          </thead>
+          <tbody id="proc-tbody"></tbody>
+        </table>
+      </div>
+    </article>
+
+    <footer class="provenance below-fold">
+      Provenance: Google Antigravity Assistant • Origin: jlc-googlebook • Updated: 2026-12-02T03:10:00Z • Conversation: 678e3208-1fda-4046-b959-7e63daab5374
+    </footer>
+  </div>
+
+  <!-- Script Runner Console Modal -->
+  <dialog id="log-dialog" class="app-dialog">
+    <div class="dialog-inner">
+      <div class="dialog-head">
+        <h3 id="dialog-title">Script Runner Console</h3>
+        <button type="button" class="btn btn-inline dialog-close" commandfor="log-dialog" command="close" id="close-log-btn">✕ Close</button>
+      </div>
+      <pre id="action-output">Select any script button to run it and stream the output here.</pre>
+      <div class="dialog-foot">
+        <span style="font-size:0.76rem;color:var(--muted)" id="dialog-status">Idle</span>
+      </div>
+    </div>
+  </dialog>
+
+  <!-- Interactive Help Menu Modal -->
+  <dialog id="help-dialog" class="app-dialog">
+    <div class="dialog-inner">
+      <div class="dialog-head">
+        <h3>AGY &amp; VM Memory Control — Help &amp; Quick Reference</h3>
+        <button type="button" class="btn btn-inline dialog-close" commandfor="help-dialog" command="close" id="close-help-btn">✕ Close</button>
+      </div>
+      <div class="help-body">
+        <section class="help-section">
+          <h4>1. What Problem This Solves</h4>
+          <p>On 8–9 GiB Linux VMs (Android 16 AVF Googlebooks, ChromeOS Crostini, WSL2, small cloud VMs), launching multiple Antigravity CLI (<code>agy</code>) sessions alongside <code>npx</code> MCP servers and <code>chrome-devtools-mcp</code> can commit 12+ GiB of memory and trigger kernel <code>global_oom</code> freezes.</p>
+          <p>This stack enforces a <strong>3-layer defense</strong>: isolated zero-MCP headless profile (<code>agy-headless</code>), V8 heap ceiling (<code>NODE_OPTIONS=--max-old-space-size=3072</code>), and cgroup v2 hard limits (<code>MemoryHigh=4G</code> / <code>MemoryMax=5500M</code>) backed by NVMe swap.</p>
+        </section>
+
+        <section class="help-section">
+          <h4>2. Long-and-Skinny App Window &amp; Strip Mode</h4>
+          <ul>
+            <li><strong>Auto-Compact Resize:</strong> Resize the standalone app window into either a <strong>wide horizontal ribbon</strong> (short height) or a <strong>narrow vertical side-dock</strong> — rings and typography automatically compact to fit all 3 top widgets cleanly with zero horizontal scrollbars.</li>
+            <li><strong>◫ Strip Toggle (<kbd>s</kbd>):</strong> Hides below-the-fold panels so ONLY the top bar and 3 gauges render. Clicking the top-right <strong>Issues</strong> pill automatically expands below-the-fold and jumps straight to open issues.</li>
+          </ul>
+        </section>
+
+        <section class="help-section">
+          <h4>3. Reading the 3 Live Widgets</h4>
+          <ul>
+            <li><strong>VM RAM Pressure:</strong> Physical RAM used vs available, <code>Committed_AS</code> (virtual commit load), and Linux PSI <code>some avg10</code> memory stall %.</li>
+            <li><strong>Swap Anti-OOM:</strong> Fast RAM-compressed <code>zram0</code> + NVMe <code>/swapfile</code> safety cushion that absorbs transient Node/MCP spikes.</li>
+            <li><strong>Headless Cgroup:</strong> Live memory inside <code>antigravity-cli-daemon.service</code> vs its <code>5.37 GiB</code> ceiling, verifying <code>Child MCPs = 0</code>.</li>
+          </ul>
+        </section>
+
+        <section class="help-section">
+          <h4>4. Dynamic Issues &amp; Resolutions Feed</h4>
+          <ul>
+            <li><strong>Top-Right Status Pill:</strong> Dynamically reflects live open issues (e.g. suspended <code>Ctrl+Z</code> sessions, leaked <code>PPID=1</code> orphan MCPs, RAM spikes, stale Kanban polls). Click it to jump to the feed.</li>
+            <li><strong>Resolve &amp; Dismiss:</strong> Click inline fix buttons (such as <strong>🧹 Reap Orphan MCPs</strong>) to fix issues in place. Once cleared, items flip to <code>RESOLVED</code> and can be dismissed individually (<code>✕ Dismiss</code>) or in bulk (<code>Clear Resolved</code>).</li>
+          </ul>
+        </section>
+
+        <section class="help-section">
+          <h4>5. Terminal Commands &amp; Keyboard Shortcuts</h4>
+          <ul>
+            <li><code>gb-control</code> (or alias <code>agy-ui</code>): Open this dashboard in the host browser (0 MB VM Chrome overhead).</li>
+            <li><code>agy-lean</code> / <code>agy</code>: Heap-capped interactive CLI; <code>agy-reap</code>: Reap stopped/orphaned hogs; <code>agy-mem</code>: Quick CLI RAM snapshot.</li>
+            <li><code>AGY_ENABLE_CHROME_MCP=1 agy-headless ...</code>: Explicitly opt in to browser MCPs for a headless run when needed.</li>
+            <li><strong>Hotkeys:</strong> <kbd>?</kbd> Help Menu • <kbd>r</kbd> Refresh Now • <kbd>s</kbd> Toggle 3-Widget Strip Mode • <kbd>Esc</kbd> Close Dialog.</li>
+          </ul>
+        </section>
+      </div>
+      <div class="dialog-foot">
+        <span style="font-size:0.75rem;color:var(--muted)">Localhost-only (127.0.0.1) • Per-session CSRF protected • Zero external dependencies</span>
+      </div>
+    </div>
+  </dialog>
+
+  <script type="module">
+    const CSRF_TOKEN = "__CSRF_TOKEN__";
+    const historyPoints = [];
+    const MAX_POINTS = 36;
+    let showOpenOnly = false;
+    let lastPayload = null;
+
+    const logDlg = document.getElementById('log-dialog');
+    const helpDlg = document.getElementById('help-dialog');
+
+    // Modern Web Guidance: feature-detect Invoker Commands (`commandForElement` on HTMLButtonElement.prototype)
+    if (!('commandForElement' in HTMLButtonElement.prototype)) {
+      import('https://esm.run/invokers-polyfill').catch(() => {
+        document.getElementById('open-log-btn')?.addEventListener('click', () => logDlg.showModal());
+        document.getElementById('close-log-btn')?.addEventListener('click', () => logDlg.close());
+        document.getElementById('open-help-btn')?.addEventListener('click', () => helpDlg.showModal());
+        document.getElementById('close-help-btn')?.addEventListener('click', () => helpDlg.close());
+      });
+    }
+
+    // Strip Mode persistence for 3-widget docked app usage
+    const stripBtn = document.getElementById('strip-btn');
+    function applyStripMode(on) {
+      document.body.dataset.strip = on ? 'true' : 'false';
+      stripBtn.setAttribute('aria-pressed', String(on));
+      try { localStorage.setItem('agy_strip_mode', on ? '1' : '0'); } catch (_) {}
+    }
+    try {
+      if (localStorage.getItem('agy_strip_mode') === '1') applyStripMode(true);
+    } catch (_) {}
+    stripBtn.addEventListener('click', () => {
+      applyStripMode(document.body.dataset.strip !== 'true');
+    });
+
+    const supportsTypedAttr = CSS.supports('width: attr(value type(<number>))');
+    function setRing(id, pct, labelId, tone) {
+      const el = document.getElementById(id);
+      const clamped = Math.max(0, Math.min(100, Math.round(pct)));
+      el.setAttribute('value', String(clamped));
+      el.setAttribute('aria-valuetext', `${clamped}%`);
+      if (!supportsTypedAttr) {
+        el.style.setProperty('--value', String(clamped));
+      }
+      const colorVar = tone === 'danger' ? 'var(--danger)' : tone === 'warn' ? 'var(--warn)' : 'var(--ok)';
+      el.style.setProperty('--fill-color', colorVar);
+      const lbl = document.getElementById(labelId);
+      if (lbl) lbl.textContent = `${clamped}%`;
+    }
+
+    function toneForPct(pct, warnAt = 70, dangerAt = 85) {
+      if (pct >= dangerAt) return 'danger';
+      if (pct >= warnAt) return 'warn';
+      return 'ok';
+    }
+
+    function updateSparkline(pct) {
+      historyPoints.push(pct);
+      if (historyPoints.length > MAX_POINTS) historyPoints.shift();
+      const pts = historyPoints.map((v, idx) => {
+        const x = historyPoints.length === 1 ? 300 : (idx / (MAX_POINTS - 1)) * 300;
+        const y = 44 - (Math.max(0, Math.min(100, v)) / 100) * 38;
+        return `${x.toFixed(1)},${y.toFixed(1)}`;
+      }).join(' ');
+      document.getElementById('spark-line').setAttribute('points', pts);
+    }
+
+    function escapeHtml(str) {
+      return String(str ?? '')
+        .replaceAll('&', '&amp;')
+        .replaceAll('<', '&lt;')
+        .replaceAll('>', '&gt;')
+        .replaceAll('"', '&quot;');
+    }
+
+    function fmtRelTime(isoStr) {
+      if (!isoStr) return '';
+      const diffS = Math.max(0, Math.floor((Date.now() - Date.parse(isoStr)) / 1000));
+      if (diffS < 60) return `${diffS}s ago`;
+      if (diffS < 3600) return `${Math.floor(diffS / 60)}m ago`;
+      if (diffS < 86400) return `${Math.floor(diffS / 3600)}h ago`;
+      return `${Math.floor(diffS / 86400)}d ago`;
+    }
+
+    function renderIssuesAndTopBadge(d) {
+      const sum = d.issues_summary || { open_count: 0, danger_count: 0, warn_count: 0, resolved_count: 0 };
+      const badge = document.getElementById('overall-badge');
+      const badgeTxt = document.getElementById('overall-text');
+
+      if (sum.open_count > 0) {
+        badge.dataset.tone = sum.danger_count > 0 ? 'danger' : 'warn';
+        badge.dataset.hasOpen = 'true';
+        const plural = sum.open_count === 1 ? 'Issue Needs' : 'Issues Need';
+        badgeTxt.textContent = `${sum.open_count} ${plural} Resolution`;
+      } else {
+        badge.dataset.tone = 'ok';
+        badge.dataset.hasOpen = 'false';
+        badgeTxt.textContent = sum.resolved_count > 0
+          ? `0 Open • ${sum.resolved_count} Resolved`
+          : '0 Issues';
+      }
+
+      const clearBtn = document.getElementById('clear-resolved-btn');
+      clearBtn.hidden = sum.resolved_count === 0;
+      clearBtn.textContent = `Clear Resolved (${sum.resolved_count})`;
+
+      const list = (d.issues || []).filter((it) => !showOpenOnly || it.status === 'open');
+      const container = document.getElementById('issues-container');
+
+      if (list.length === 0) {
+        container.innerHTML = showOpenOnly
+          ? `<div class="empty-feed">✓ Zero open issues needing resolution right now.</div>`
+          : `<div class="empty-feed">✓ All clear — no open issues and resolved history has been dismissed.</div>`;
+      } else {
+        container.innerHTML = list.map((it) => {
+          const isOpen = it.status === 'open';
+          const pillTone = isOpen ? (it.severity || 'warn') : 'ok';
+          const pillLabel = isOpen ? 'NEEDS RESOLUTION' : 'RESOLVED';
+          const timeMeta = isOpen
+            ? `Opened ${fmtRelTime(it.opened_at)}`
+            : `Resolved ${fmtRelTime(it.resolved_at)}`;
+          const resLine = (!isOpen && it.resolution)
+            ? `<p class="issue-resolution">✓ ${escapeHtml(it.resolution)}</p>`
+            : '';
+          const actionBtns = isOpen && it.fix_action
+            ? `<button type="button" class="btn btn-inline btn-primary" data-fix-action="${escapeHtml(it.fix_action)}" data-fix-label="${escapeHtml(it.fix_label || it.fix_action)}">${escapeHtml(it.fix_label || 'Resolve')}</button>`
+            : (!isOpen
+              ? `<button type="button" class="btn btn-inline btn-ghost" data-dismiss-id="${escapeHtml(it.id)}" title="Dismiss resolved item">✕ Dismiss</button>`
+              : '');
+
+          return `<div class="issue-card" data-status="${escapeHtml(it.status)}" data-severity="${escapeHtml(it.severity || 'warn')}">
+            <div class="issue-top">
+              <p class="issue-title">${escapeHtml(it.title)}</p>
+              <span class="pill" data-tone="${pillTone}"><span class="dot"></span>${pillLabel}</span>
+            </div>
+            <p class="issue-detail">${escapeHtml(it.detail)}</p>
+            ${resLine}
+            <div class="issue-foot">
+              <span>${escapeHtml(timeMeta)}</span>
+              <div class="issue-actions">${actionBtns}</div>
+            </div>
+          </div>`;
+        }).join('');
+      }
+
+      if (d.guardrails) {
+        document.getElementById('guardrails-summary').textContent =
+          `🛡 Baseline OOM Guardrails (${d.guardrails.healthy_count}/${d.guardrails.total_count} active)`;
+        document.getElementById('guardrails-container').innerHTML = d.guardrails.items.map((g) =>
+          `<span class="pill" data-tone="${g.ok ? 'ok' : 'danger'}"><span class="dot"></span>${escapeHtml(g.name)}</span>`
+        ).join('');
+      }
+    }
+
+    async function refreshStatus() {
+      try {
+        const res = await fetch('/api/status', { cache: 'no-store' });
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        const d = await res.json();
+        lastPayload = d;
+
+        document.title = `${d.hostname} — AGY & VM Control`;
+        document.getElementById('host-subtitle').textContent =
+          `${d.hostname} • Uptime ${d.uptime} • Kernel ${d.kernel}`;
+
+        setRing('ram-ring', d.ram.used_pct, 'ram-pct', toneForPct(d.ram.used_pct, 72, 86));
+        document.getElementById('ram-sub').textContent = `${d.ram.used_gib} / ${d.ram.total_gib} GiB`;
+        document.getElementById('ram-avail').textContent = `${d.ram.avail_gib} GiB`;
+        document.getElementById('ram-commit').textContent = `${d.ram.committed_gib} GiB`;
+        document.getElementById('ram-psi').textContent = `${d.ram.psi_some_avg10}%`;
+        document.getElementById('sys-load').textContent = d.load_avg;
+        updateSparkline(d.ram.used_pct);
+
+        setRing('swap-ring', d.swap.used_pct, 'swap-pct', toneForPct(d.swap.used_pct, 55, 80));
+        document.getElementById('swap-sub').textContent = `${d.swap.used_gib} / ${d.swap.total_gib} GiB`;
+        document.getElementById('swap-nvme').textContent = d.swap.nvme_summary;
+        document.getElementById('swap-zram').textContent = d.swap.zram_summary;
+        document.getElementById('swap-free').textContent = `${d.swap.free_gib} GiB`;
+        document.getElementById('swap-ness').textContent = String(d.swap.swappiness);
+
+        setRing('cg-ring', d.cgroup.pct_of_max, 'cg-pct', toneForPct(d.cgroup.pct_of_max, 65, 85));
+        document.getElementById('cg-sub').textContent =
+          d.cgroup.caps_enforced ? `Cap: ${d.cgroup.high_gib}G / ${d.cgroup.max_gib}G` : 'Uncapped';
+        document.getElementById('cg-cur').textContent = `${d.cgroup.current_mib} MiB`;
+        document.getElementById('cg-caps').textContent = `${d.cgroup.high_gib}G / ${d.cgroup.max_gib}G`;
+        document.getElementById('cg-mcps').textContent = String(d.cgroup.headless_mcp_count);
+
+        // Capability-aware buttons & 4th stat slot (portable across non-Kanban VMs)
+        const hasKanban = Boolean(d.kanban?.enabled);
+        document.getElementById('btn-board-check').hidden = !hasKanban;
+        document.getElementById('btn-daemon-logs').hidden = hasKanban;
+        document.getElementById('btn-agy-sync').hidden = !d.capabilities?.agy_sync;
+        if (hasKanban) {
+          document.getElementById('slot4-label').textContent = 'Kanban Ready';
+          const ageTxt = d.kanban.poll_age_s >= 0 ? `${d.kanban.poll_age_s}s` : 'n/a';
+          document.getElementById('slot4-value').textContent = `${d.kanban.ready_count} (${ageTxt})`;
+        } else {
+          document.getElementById('slot4-label').textContent = 'RC Service';
+          document.getElementById('slot4-value').textContent = d.cgroup.service_active ? 'active' : 'stopped';
+        }
+
+        renderIssuesAndTopBadge(d);
+
+        const treesEl = document.getElementById('agy-trees-container');
+        document.getElementById('agy-tree-count').textContent = `${d.agy_trees.length} session(s)`;
+        treesEl.innerHTML = d.agy_trees.map((t) => `<div class="check-item">
+          <div class="check-body">
+            <p class="check-title">${escapeHtml(t.kind)} (PID ${t.pid} • ${escapeHtml(t.tty)})</p>
+            <p class="check-detail">RSS ${t.rss_mib} MiB • ${escapeHtml(t.cmd)}</p>
+          </div>
+          <span class="pill" data-tone="${t.tone}">${escapeHtml(t.heap_cap)}</span>
+        </div>`).join('');
+
+        const tbody = document.getElementById('proc-tbody');
+        tbody.innerHTML = d.top_processes.map((p) => `<tr>
+          <td class="mono">${p.pid}</td>
+          <td class="mono">${escapeHtml(p.tty)}</td>
+          <td class="mono">${escapeHtml(p.stat)}</td>
+          <td class="mono">${p.rss_mib} MiB</td>
+          <td class="mono">${p.mem_pct}%</td>
+          <td class="cmd-cell">${escapeHtml(p.cmd)}</td>
+        </tr>`).join('');
+
+        document.getElementById('updated-at').textContent = `Updated ${new Date().toLocaleTimeString()}`;
+      } catch (err) {
+        const badge = document.getElementById('overall-badge');
+        badge.dataset.tone = 'danger';
+        document.getElementById('overall-text').textContent = `Offline`;
+      }
+    }
+
+    async function dismissIssue(payload) {
+      await fetch('/api/issues/dismiss', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'X-GB-Token': CSRF_TOKEN,
+        },
+        body: JSON.stringify(payload),
+      });
+      await refreshStatus();
+    }
+
+    async function runAction(actionName, label) {
+      const out = document.getElementById('action-output');
+      const status = document.getElementById('dialog-status');
+      document.getElementById('dialog-title').textContent = `Running: ${label}`;
+      out.textContent = `>>> Executing '${actionName}'...\n`;
+      status.textContent = 'Running...';
+      if (!logDlg.open) logDlg.showModal();
+
+      const buttons = document.querySelectorAll('button[data-action], button[data-fix-action]');
+      buttons.forEach((b) => { b.disabled = true; });
+      try {
+        const res = await fetch('/api/action', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            'X-GB-Token': CSRF_TOKEN,
+          },
+          body: JSON.stringify({ action: actionName }),
+        });
+        const data = await res.json();
+        out.textContent = data.output || '(no output)';
+        status.textContent = data.ok
+          ? `Completed (exit 0) in ${data.duration_s}s`
+          : `Exited with code ${data.exit_code} (${data.duration_s}s)`;
+      } catch (err) {
+        out.textContent += `\nError: ${err.message}`;
+        status.textContent = 'Failed';
+      } finally {
+        buttons.forEach((b) => { b.disabled = false; });
+        await refreshStatus();
+      }
+    }
+
+    document.getElementById('refresh-btn').addEventListener('click', refreshStatus);
+
+    // Top-right dynamic issues button expands Strip Mode if hidden and scrolls to Issues
+    document.getElementById('overall-badge').addEventListener('click', () => {
+      if (document.body.dataset.strip === 'true') {
+        applyStripMode(false);
+      }
+      const card = document.getElementById('issues-card');
+      document.getElementById('issues-container').scrollTo({ top: 0, behavior: 'smooth' });
+      card.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      card.classList.add('flash-focus');
+      setTimeout(() => card.classList.remove('flash-focus'), 900);
+    });
+
+    document.getElementById('filter-open-btn').addEventListener('click', (e) => {
+      showOpenOnly = !showOpenOnly;
+      e.currentTarget.setAttribute('aria-pressed', String(showOpenOnly));
+      if (lastPayload) renderIssuesAndTopBadge(lastPayload);
+    });
+
+    document.getElementById('clear-resolved-btn').addEventListener('click', () => {
+      dismissIssue({ all_resolved: true });
+    });
+
+    document.getElementById('issues-container').addEventListener('click', (e) => {
+      const fixBtn = e.target.closest('button[data-fix-action]');
+      if (fixBtn) {
+        runAction(fixBtn.dataset.fixAction, fixBtn.dataset.fixLabel);
+        return;
+      }
+      const dismissBtn = e.target.closest('button[data-dismiss-id]');
+      if (dismissBtn) {
+        dismissIssue({ id: dismissBtn.dataset.dismissId });
+      }
+    });
+
+    document.querySelectorAll('button[data-action]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const label = btn.querySelector('span')?.textContent || btn.dataset.action;
+        runAction(btn.dataset.action, label);
+      });
+    });
+
+    // Keyboard shortcuts: '?' Help, 'r' Refresh, 's' Strip Mode
+    document.addEventListener('keydown', (e) => {
+      if (e.target.matches('input, textarea, select') || e.metaKey || e.ctrlKey || e.altKey) return;
+      if (e.key === '?') {
+        e.preventDefault();
+        helpDlg.open ? helpDlg.close() : helpDlg.showModal();
+      } else if (e.key === 'r' && !logDlg.open && !helpDlg.open) {
+        e.preventDefault();
+        refreshStatus();
+      } else if (e.key === 's' && !logDlg.open && !helpDlg.open) {
+        e.preventDefault();
+        applyStripMode(document.body.dataset.strip !== 'true');
+      }
+    });
+
+    refreshStatus();
+    setInterval(refreshStatus, 5000);
+  </script>
+</body>
+</html>

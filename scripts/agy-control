@@ -1,0 +1,37 @@
+#!/usr/bin/env bash
+# scripts/agy-control — Portable launcher for AGY & VM Memory Control.
+# Starts/verifies the lightweight Python stdlib dashboard on 127.0.0.1:8765 and
+# forwards http://localhost:8765 to the host browser across Android 16 AVF,
+# ChromeOS Crostini, WSL2, or native Linux desktops (0 MB guest Chrome overhead).
+set -euo pipefail
+
+PORT="${AGY_CONTROL_PORT:-${GB_CONTROL_PORT:-8765}}"
+URL="http://localhost:${PORT}"
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+SERVER_PY="${SCRIPT_DIR}/../app/server.py"
+
+if systemctl --user is-active --quiet gb-agy-dashboard.service 2>/dev/null || \
+   systemctl --user is-active --quiet agy-vm-dashboard.service 2>/dev/null; then
+    :
+else
+    systemctl --user start agy-vm-dashboard.service 2>/dev/null || \
+        systemctl --user start gb-agy-dashboard.service 2>/dev/null || \
+        (nohup /usr/bin/python3 "$SERVER_PY" >/dev/null 2>&1 &)
+    sleep 0.6
+fi
+
+if [[ "${1:-}" == "--url-only" || "${1:-}" == "--no-open" ]]; then
+    echo "$URL"
+    exit 0
+fi
+
+echo "Opening AGY & VM Memory Control: $URL"
+if [ -x /usr/bin/url_forwarder_wrapper ]; then
+    /usr/bin/url_forwarder_wrapper "$URL" >/dev/null 2>&1 &
+elif command -v garcon-url-handler >/dev/null 2>&1; then
+    garcon-url-handler "$URL" >/dev/null 2>&1 &
+elif command -v wslview >/dev/null 2>&1; then
+    wslview "$URL" >/dev/null 2>&1 &
+elif command -v xdg-open >/dev/null 2>&1; then
+    xdg-open "$URL" >/dev/null 2>&1 &
+fi

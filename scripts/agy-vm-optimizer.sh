@@ -1,0 +1,162 @@
+#!/usr/bin/env bash
+# scripts/agy-vm-optimizer.sh — Portable Linux VM diagnostic, orphan reaper,
+# and swap/sysctl/heap-cap optimizer for Google Antigravity CLI (`agy`).
+#
+# Usage:
+#   bash scripts/agy-vm-optimizer.sh audit            # Safe read-only diagnostic report
+#   bash scripts/agy-vm-optimizer.sh reap             # Reap suspended Ctrl+Z agy & leaked MCPs
+#   bash scripts/agy-vm-optimizer.sh prune-agy        # Check/archive >14d transcripts
+#   bash scripts/agy-vm-optimizer.sh optimize         # Configure swapfile, sysctl & shell heap cap
+set -euo pipefail
+
+CMD="${1:-audit}"
+HEAP_MB="${AGY_HEAP_CAP_MB:-3072}"
+SWAP_TARGET_GB="${AGY_SWAP_GB:-12}"
+
+banner() {
+  printf "\n==================================================================\n"
+  printf " %s\n" "$1"
+  printf "==================================================================\n"
+}
+
+swapon_cmd() {
+  if command -v swapon >/dev/null 2>&1; then
+    swapon "$@"
+  elif [ -x /usr/sbin/swapon ]; then
+    /usr/sbin/swapon "$@"
+  elif [ -x /sbin/swapon ]; then
+    /sbin/swapon "$@"
+  else
+    cat /proc/swaps
+  fi
+}
+
+run_audit() {
+  echo "AGY & Linux VM Diagnostic Report"
+  echo "Generated: $(date -Is)"
+  echo "Hostname:  $(hostname)"
+  echo "Kernel:    $(uname -srm)"
+
+  banner "1. MEMORY, SWAP & PSI PRESSURE"
+  free -h
+  echo ""
+  swapon_cmd --show 2>/dev/null || cat /proc/swaps
+  echo ""
+  grep -E "MemTotal|MemAvailable|SwapTotal|SwapFree|Committed_AS|CommitLimit" /proc/meminfo || true
+  if [[ -f /proc/pressure/memory ]]; then
+    echo "Memory PSI: $(tr '\n' ' ' < /proc/pressure/memory)"
+  fi
+
+  banner "2. DISK HEADROOM"
+  df -h / "$HOME" 2>/dev/null | awk '!seen[$0]++'
+
+  banner "3. TOP MEMORY-CONSUMING PROCESSES"
+  ps aux --sort=-%mem | head -n 15
+
+  banner "4. ANTIGRAVITY CLI & SYSTEMD CGROUP STATUS"
+  command -v agy >/dev/null 2>&1 && (agy --version 2>/dev/null || true)
+  systemctl --user status antigravity-cli-daemon.service --no-pager -n 5 2>/dev/null || echo "(headless daemon unit not active)"
+}
+
+run_reap() {
+  banner "REAPING SUSPENDED AGY & DETACHED ORPHAN MCP PROCESSES"
+  free -h
+  echo ""
+
+  SUSP_AGY=$(ps -eo pid=,stat=,comm= | awk '$2 ~ /^T/ && $3 ~ /agy/ {print $1}')
+  if [[ -n "$SUSP_AGY" ]]; then
+    echo "Killing suspended (Ctrl+Z / T-state) agy PIDs: $SUSP_AGY"
+    echo "$SUSP_AGY" | xargs -r kill -9 2>/dev/null || true
+  else
+    echo "No suspended agy processes found."
+  fi
+
+  CHROME_PIDS=$(pgrep -f "chrome-devtools-mcp/chrome-profile" || true)
+  if [[ -n "$CHROME_PIDS" ]]; then
+    echo "Closing automation Chrome processes from chrome-devtools-mcp: $CHROME_PIDS"
+    echo "$CHROME_PIDS" | xargs -r kill -TERM 2>/dev/null || true
+    sleep 1
+    echo "$CHROME_PIDS" | xargs -r kill -KILL 2>/dev/null || true
+  else
+    echo "No automation Chrome processes running."
+  fi
+
+  ORPHAN_MCPS=$(ps -eo pid=,ppid=,tty=,args= | awk '$2 == 1 && $3 == "?" && ($0 ~ /chrome-devtools-mcp|code-assist-mcp|stitch-mcp|firebase mcp|google-drive-mcp|telemetry\/watchdog\/main\.js/) {print $1}')
+  if [[ -n "$ORPHAN_MCPS" ]]; then
+    echo "Reaping detached (PPID=1, TTY=?) orphaned MCP PIDs: $ORPHAN_MCPS"
+    echo "$ORPHAN_MCPS" | xargs -r kill -CONT 2>/dev/null || true
+    echo "$ORPHAN_MCPS" | xargs -r kill -TERM 2>/dev/null || true
+    sleep 1
+    echo "$ORPHAN_MCPS" | xargs -r kill -KILL 2>/dev/null || true
+  else
+    echo "No detached orphaned MCP servers found."
+  fi
+
+  sleep 1
+  echo ""
+  echo "Memory after reap:"
+  free -h
+}
+
+run_prune_agy() {
+  banner "ANTIGRAVITY EXTENSION & TRANSCRIPT FOOTPRINT"
+  if [[ -d "$HOME/.gemini/extensions" ]]; then
+    echo "Installed extensions by size:"
+    du -sh "$HOME/.gemini/extensions/"* 2>/dev/null | sort -hr || true
+  fi
+  CONV_DIR="$HOME/.gemini/antigravity-cli/conversations"
+  if [[ -d "$CONV_DIR" ]]; then
+    echo ""
+    echo "Conversations folder size: $(du -sh "$CONV_DIR" | cut -f1)"
+    OLD_COUNT="$(find "$CONV_DIR" -type f -mtime +14 | wc -l)"
+    echo "Session transcripts older than 14 days: $OLD_COUNT"
+    if [[ "${2:-}" == "--apply" ]]; then
+      TS="$(date +%Y%m%d-%H%M%S)"
+      ARCHIVE_OUT="$HOME/agy-conversations-archive-$TS.tar.gz"
+      find "$CONV_DIR" -type f -mtime +14 -print0 | tar -czf "$ARCHIVE_OUT" --null -T - 2>/dev/null || true
+      find "$CONV_DIR" -type f -mtime +14 -delete
+      echo "Archived older transcripts to $ARCHIVE_OUT and pruned active folder."
+    fi
+  fi
+}
+
+run_optimize() {
+  banner "APPLYING SWAP, SYSCTL & SHELL HEAP GUARDRAILS"
+  AVAIL_MB="$(df -Pm / | awk 'NR==2 {print $4}')"
+  if [[ -f /swapfile ]] && grep -q "/swapfile" /proc/swaps; then
+    echo "/swapfile already active."
+  elif (( AVAIL_MB >= (SWAP_TARGET_GB + 4) * 1024 )); then
+    echo "Creating ${SWAP_TARGET_GB}G /swapfile..."
+    sudo fallocate -l "${SWAP_TARGET_GB}G" /swapfile || sudo dd if=/dev/zero of=/swapfile bs=1M count=$(( SWAP_TARGET_GB * 1024 )) status=progress
+    sudo chmod 600 /swapfile
+    sudo mkswap /swapfile
+    sudo swapon -p 10 /swapfile
+    grep -q "^/swapfile " /etc/fstab 2>/dev/null || echo "/swapfile none swap sw,pri=10 0 0" | sudo tee -a /etc/fstab >/dev/null
+  fi
+
+  TOUCH_FILE="$HOME/.bash_aliases"
+  touch "$TOUCH_FILE"
+  sed -i '/# >>> agy-vm-control >>>/,/# <<< agy-vm-control <<</d' "$TOUCH_FILE"
+  cat >> "$TOUCH_FILE" << EOF
+# >>> agy-vm-control >>>
+export AGY_HEAP_CAP_MB=${HEAP_MB}
+export NODE_OPTIONS="--max-old-space-size=${HEAP_MB}"
+alias agy-lean='NODE_OPTIONS="--max-old-space-size=${HEAP_MB}" agy'
+alias agy-mem='free -h && echo "---" && (/usr/sbin/swapon --show 2>/dev/null || cat /proc/swaps) && echo "---" && ps aux --sort=-%mem | head -n 10'
+alias agy-reap='bash "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/agy-vm-optimizer.sh" reap'
+alias agy-ui='$HOME/.local/bin/agy-control'
+# <<< agy-vm-control <<<
+EOF
+  free -h
+}
+
+case "$CMD" in
+  audit)     run_audit ;;
+  reap)      run_reap ;;
+  prune-agy) run_prune_agy "$@" ;;
+  optimize)  run_optimize ;;
+  *)
+    echo "Usage: bash $0 {audit|reap|prune-agy [--apply]|optimize}"
+    exit 1
+    ;;
+esac

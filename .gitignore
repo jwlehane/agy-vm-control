@@ -1,0 +1,38 @@
+# Environment & Secrets (NEVER commit credentials or tokens)
+.env
+.env.*
+*.pem
+*.key
+*token*
+*secret*
+*credentials*.json
+
+# Runtime State, Logs & Ledgers
+*.log
+logs/
+state/
+issues_ledger.json
+status.json
+*.pid
+*.lock
+
+# Python Bytecode & Virtual Environments
+__pycache__/
+*.py[cod]
+*$py.class
+.venv/
+venv/
+env/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+
+# Node / OS / Editor Artifacts
+node_modules/
+.DS_Store
+Thumbs.db
+*.swp
+*.swo
+*~
+.idea/
+.vscode/
