@@ -35,7 +35,7 @@ REPO_DIR = APP_DIR.parent
 if str(APP_DIR) not in sys.path:
     sys.path.insert(0, str(APP_DIR))
 
-from system_probe import collect_disk_usage, probe_system  # noqa: E402
+from system_probe import apply_recommended_guardrails, collect_disk_usage, probe_system  # noqa: E402
 REAL_HOME = Path(os.environ.get("AGY_CONTROL_USER_HOME") or Path.home())
 UID = os.getuid()
 
@@ -49,7 +49,7 @@ HOST = os.environ.get("GB_CONTROL_HOST", os.environ.get("AGY_CONTROL_HOST", "127
 PORT = int(os.environ.get("GB_CONTROL_PORT", os.environ.get("AGY_CONTROL_PORT", "8765")))
 DAEMON_UNIT = os.environ.get("AGY_DAEMON_UNIT", "antigravity-cli-daemon.service")
 SYSTEM_PROFILE: Dict[str, Any] = probe_system(STATE_DIR)
-EXPECTED_HEAP_MB = os.environ.get("AGY_HEAP_CAP_MB") or str(SYSTEM_PROFILE["recommended"]["heap_cap_mb"])
+EXPECTED_HEAP_MB = os.environ.get("AGY_HEAP_CAP_MB") or str(SYSTEM_PROFILE["effective"]["heap_cap_mb"])
 CSRF_TOKEN = secrets.token_hex(24)
 MAX_RESOLVED_HISTORY = 25
 LEDGER_LOCK = threading.Lock()
@@ -458,7 +458,7 @@ def sync_issues_and_guardrails(
     warn_disk = float(rec.get("warn_disk_pct", 85.0))
     danger_disk = float(rec.get("danger_disk_pct", 92.0))
     swap_low_gib = float(rec.get("swap_low_gib", 4.0))
-    rec_heap_mb = int(rec.get("heap_cap_mb", 3072))
+    rec_heap_mb = int(profile.get("effective", rec).get("heap_cap_mb", 3072))
 
     if cp["suspended_agy"]:
         pids = ",".join(sorted(x["pid"] for x in cp["suspended_agy"]))
@@ -469,7 +469,7 @@ def sync_issues_and_guardrails(
             "title": f"Suspended (Ctrl+Z) AGY session holding {total_mib} MiB RAM",
             "detail": f"Stopped T-state PID(s): {pids}. Suspended sessions hold V8/Go heap + child MCPs without progressing.",
             "fix_action": "reap",
-            "fix_label": "🧹 Reap Suspended AGY",
+            "fix_label": "Reap Suspended Sessions",
             "auto_resolution": f"Suspended AGY PID(s) {pids} reaped (~{total_mib} MiB freed).",
         }
 
@@ -483,7 +483,7 @@ def sync_issues_and_guardrails(
             "title": f"{len(cp['orphan_mcps'])} detached orphan MCP server(s) leaking {total_mib} MiB",
             "detail": f"Orphaned to PID 1 (TTY=?): {names}. Left behind when a prior terminal closed abruptly.",
             "fix_action": "reap",
-            "fix_label": "🧹 Reap Orphan MCPs",
+            "fix_label": "Reap Orphan MCPs",
             "auto_resolution": f"Reaped {len(cp['orphan_mcps'])} orphan MCP process(es) ({names}, ~{total_mib} MiB freed).",
         }
 
@@ -495,7 +495,7 @@ def sync_issues_and_guardrails(
             "title": f"Elevated VM RAM pressure ({ms['ram']['used_pct']}% used, {ms['ram']['avail_gib']} GiB free)",
             "detail": f"Used {ms['ram']['used_gib']}/{ms['ram']['total_gib']} GiB, PSI avg10={psi_val:.2f}% (warn>={warn_ram:.0f}%).",
             "fix_action": "reap",
-            "fix_label": "🧹 Reap RAM Hogs",
+            "fix_label": "Reap Stopped & Orphan Processes",
             "auto_resolution": "VM RAM pressure returned to safe operating headroom.",
         }
 
@@ -506,7 +506,7 @@ def sync_issues_and_guardrails(
             "title": f"Root disk (/) running low ({disk['used_pct']}% used, {disk['avail_gib']} GiB free)",
             "detail": f"Used {disk['used_gib']}/{disk['total_gib']} GiB on /. Deep clean clears npm/npx/pip/nvm caches, stale agy.*.old backups, apt & journal.",
             "fix_action": "deep-clean",
-            "fix_label": "🔥 Deep Clean Disk",
+            "fix_label": "Deep Clean Disk",
             "auto_resolution": f"Root disk pressure cleared ({disk['avail_gib']} GiB free).",
         }
 
@@ -516,7 +516,7 @@ def sync_issues_and_guardrails(
             "title": "AGY session wall-notification hook not installed",
             "detail": "Install ~/.gemini/config/hooks.json hook to get inline resource warnings inside local & remote AGY sessions.",
             "fix_action": "apply-recommended",
-            "fix_label": "⚡ Apply Guardrails & Hook",
+            "fix_label": "Apply Guardrails & Hook",
             "auto_resolution": "AGY wall-notification hook installed and active.",
         }
 
@@ -526,7 +526,7 @@ def sync_issues_and_guardrails(
             "title": f"Headless daemon ({DAEMON_UNIT}) not running cleanly",
             "detail": f"active={active_rc}, headless_agy_instances={cp['cgroup']['headless_agy_count']}.",
             "fix_action": "restart-rc",
-            "fix_label": "🔄 Restart Headless RC",
+            "fix_label": "Restart Headless Service",
             "auto_resolution": f"{DAEMON_UNIT} restored to single active headless instance.",
         }
 
@@ -536,7 +536,7 @@ def sync_issues_and_guardrails(
             "title": "Cgroup v2 MemoryHigh/MemoryMax guardrails missing on headless service",
             "detail": f"high={cp['cgroup']['high_gib']}, max={cp['cgroup']['max_gib']} (recommended {rec['memory_high_mb']}M / {rec['memory_max_mb']}M).",
             "fix_action": "apply-recommended",
-            "fix_label": "⚡ Apply Recommended Caps",
+            "fix_label": "Apply Recommended Limits",
             "auto_resolution": "Cgroup v2 MemoryHigh and MemoryMax verified active.",
         }
 
@@ -546,7 +546,7 @@ def sync_issues_and_guardrails(
             "title": f"Headless daemon spawned {cp['cgroup']['headless_mcp_count']} unexpected MCP/Chrome process(es)",
             "detail": "Headless service should use the isolated lightweight profile with 0 stdio MCPs.",
             "fix_action": "restart-rc",
-            "fix_label": "🔄 Restart Clean Headless",
+            "fix_label": "Restart Headless Service",
             "auto_resolution": "Headless service restarted cleanly with 0 MCP/Chrome child processes.",
         }
 
@@ -556,7 +556,7 @@ def sync_issues_and_guardrails(
             "title": f"Low anti-OOM swap buffer ({ms['swap']['total_gib']} GiB total)",
             "detail": f"Recommend >= {rec['swap_target_gb']} GB swap on this {profile['ram_total_gib']} GiB VM to absorb Node/MCP bursts.",
             "fix_action": "audit",
-            "fix_label": "🩺 Run Diagnostic Audit",
+            "fix_label": "Run Diagnostic Audit",
             "auto_resolution": f"Swap buffer expanded ({ms['swap']['total_gib']} GiB active).",
         }
 
@@ -566,7 +566,7 @@ def sync_issues_and_guardrails(
             "title": "Duplicate startup unit or .bashrc autostart hook detected",
             "detail": f"enabled_duplicates={dup_units}, bashrc_clean={bashrc_clean}.",
             "fix_action": "audit",
-            "fix_label": "🩺 Inspect Hooks",
+            "fix_label": "Inspect Startup Hooks",
             "auto_resolution": "Duplicate startup hooks cleared.",
         }
 
@@ -577,7 +577,7 @@ def sync_issues_and_guardrails(
             "title": f"Kanban board poll is stale (last poll: {age_lbl})",
             "detail": "Board host SSH/Tailscale may have been temporarily unreachable while asleep.",
             "fix_action": "board-check",
-            "fix_label": "📋 Sync & Poll Board",
+            "fix_label": "Sync & Poll Board",
             "auto_resolution": f"Kanban board connectivity restored (latest poll {max(0, poll_age_s)}s ago).",
         }
 
@@ -660,7 +660,7 @@ def sync_issues_and_guardrails(
         {"name": "Cgroup Memory Caps", "ok": cp["cgroup"]["caps_enforced"]},
         {"name": "Zero Headless Chrome/MCPs", "ok": cp["cgroup"]["headless_mcp_count"] == 0},
         {"name": f"V8 {rec_heap_mb}M Heap Cap", "ok": heap_alias_ok and not cp["uncapped_agy"]},
-        {"name": "Swap Anti-OOM Buffer", "ok": ms["swap"]["total_gib"] >= swap_low_gib},
+        {"name": "Swap Capacity", "ok": ms["swap"]["total_gib"] >= swap_low_gib},
         {"name": "Root Disk Headroom", "ok": disk["used_pct"] < warn_disk},
         {"name": "AGY Wall Alert Hook", "ok": wall_hook_ok},
         {"name": "No Duplicate Hooks", "ok": not dup_units and bashrc_clean},
@@ -855,6 +855,54 @@ class DashboardHandler(BaseHTTPRequestHandler):
                 issue_id=str(req.get("id")) if req.get("id") else None,
                 all_resolved=bool(req.get("all_resolved", False)),
             )
+            self._send_bytes(HTTPStatus.OK, "application/json; charset=utf-8", json.dumps(res).encode("utf-8"))
+            return
+
+        if self.path == "/api/headroom":
+            global SYSTEM_PROFILE, EXPECTED_HEAP_MB
+            t0 = time.monotonic()
+            reset = bool(req.get("reset", False))
+            if reset:
+                res = apply_recommended_guardrails(
+                    REAL_HOME,
+                    REPO_DIR,
+                    STATE_DIR,
+                    daemon_unit=DAEMON_UNIT,
+                    restart_daemon=True,
+                    reset_overrides=True,
+                )
+            else:
+                try:
+                    overrides = {
+                        "heap_cap_mb": int(req["heap_cap_mb"]),
+                        "memory_high_mb": int(req["memory_high_mb"]),
+                        "memory_max_mb": int(req["memory_max_mb"]),
+                    }
+                except (KeyError, TypeError, ValueError):
+                    self._send_bytes(
+                        HTTPStatus.BAD_REQUEST,
+                        "application/json; charset=utf-8",
+                        json.dumps({"ok": False, "output": "Provide integer values for heap_cap_mb, memory_high_mb, and memory_max_mb."}).encode(),
+                    )
+                    return
+                res = apply_recommended_guardrails(
+                    REAL_HOME,
+                    REPO_DIR,
+                    STATE_DIR,
+                    daemon_unit=DAEMON_UNIT,
+                    restart_daemon=True,
+                    overrides=overrides,
+                )
+            if not res.get("ok"):
+                self._send_bytes(
+                    HTTPStatus.BAD_REQUEST,
+                    "application/json; charset=utf-8",
+                    json.dumps({"ok": False, "output": res.get("output") or res.get("error", "Invalid limits")}).encode(),
+                )
+                return
+            SYSTEM_PROFILE = res["profile"]
+            EXPECTED_HEAP_MB = str(SYSTEM_PROFILE["effective"]["heap_cap_mb"])
+            res["duration_s"] = round(time.monotonic() - t0, 2)
             self._send_bytes(HTTPStatus.OK, "application/json; charset=utf-8", json.dumps(res).encode("utf-8"))
             return
 

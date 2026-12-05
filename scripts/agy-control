@@ -7,7 +7,8 @@ set -euo pipefail
 
 PORT="${AGY_CONTROL_PORT:-${GB_CONTROL_PORT:-8765}}"
 URL="http://localhost:${PORT}"
-SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+SCRIPT_PATH="$(readlink -f "${BASH_SOURCE[0]}" 2>/dev/null || echo "${BASH_SOURCE[0]}")"
+SCRIPT_DIR="$(cd "$(dirname "$SCRIPT_PATH")" && pwd)"
 SERVER_PY="${SCRIPT_DIR}/../app/server.py"
 
 if systemctl --user is-active --quiet gb-agy-dashboard.service 2>/dev/null || \
@@ -17,7 +18,12 @@ else
     systemctl --user start agy-vm-dashboard.service 2>/dev/null || \
         systemctl --user start gb-agy-dashboard.service 2>/dev/null || \
         (nohup /usr/bin/python3 "$SERVER_PY" >/dev/null 2>&1 &)
-    sleep 0.6
+    for _ in $(seq 1 15); do
+        if /usr/bin/python3 -c "import socket, sys; s = socket.create_connection(('127.0.0.1', int(sys.argv[1])), 0.2); s.close()" "$PORT" 2>/dev/null; then
+            break
+        fi
+        sleep 0.2
+    done
 fi
 
 if [[ "${1:-}" == "--url-only" || "${1:-}" == "--no-open" ]]; then

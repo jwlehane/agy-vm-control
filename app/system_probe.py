@@ -77,48 +77,56 @@ def collect_disk_usage(mount_path: str = "/") -> Dict[str, Any]:
 
 
 def compute_recommendations(total_ram_mib: int, swap_total_mib: int, disk_total_gib: float) -> Dict[str, Any]:
-    """Compute hardware-proportional guardrails and alert thresholds."""
+    """Compute hardware-proportional guardrails, alert thresholds, and sizing rationale."""
     total_ram_gib = total_ram_mib / 1024.0
 
     if total_ram_gib <= 3.5:
         tier = "constrained"
-        tier_label = "Ultra-Lean VM (<= 3.5 GiB RAM)"
+        tier_label = "Constrained VM (<= 3.5 GiB RAM)"
         heap_cap_mb = min(1024, _round_128(total_ram_mib * 0.35))
         mem_high_mb = _round_128(total_ram_mib * 0.55)
         mem_max_mb = _round_128(total_ram_mib * 0.72)
         swap_target_gb = 4 if disk_total_gib >= 20 else 2
         warn_ram_pct = 75.0
         danger_ram_pct = 86.0
+        formula_heap = f"min(1024, 35% of {total_ram_mib} MiB rounded to 128 MiB) = {heap_cap_mb} MiB"
+        formula_high = f"55% of {total_ram_mib} MiB rounded to 128 MiB = {mem_high_mb} MiB"
+        formula_max = f"72% of {total_ram_mib} MiB rounded to 128 MiB = {mem_max_mb} MiB"
         notes = [
-            "Tight RAM envelope detected — keep headless daemon strictly zero-MCP.",
-            f"Cap Node V8 heap at {heap_cap_mb} MiB and headless cgroup at {mem_high_mb}M/{mem_max_mb}M.",
-            "Keep root disk under 85% by clearing ~/.npm/_npx and ~/.npm/_cacache periodically.",
+            "Constrained memory tier: keep the headless daemon free of local stdio MCP servers.",
+            f"Recommended limits: {heap_cap_mb} MiB V8 heap cap, {mem_high_mb} MiB soft / {mem_max_mb} MiB hard cgroup ceiling.",
+            "Keep root disk usage below 85% by periodically clearing npm, npx, and pip caches.",
         ]
     elif total_ram_gib <= 6.5:
         tier = "compact"
-        tier_label = "Compact VM (4–6 GiB RAM)"
+        tier_label = "Compact VM (4–6.5 GiB RAM)"
         heap_cap_mb = min(2048, _round_128(total_ram_mib * 0.36))
         mem_high_mb = _round_128(total_ram_mib * 0.52)
         mem_max_mb = _round_128(total_ram_mib * 0.70)
         swap_target_gb = 8 if disk_total_gib >= 24 else 4
         warn_ram_pct = 78.0
         danger_ram_pct = 88.0
+        formula_heap = f"min(2048, 36% of {total_ram_mib} MiB rounded to 128 MiB) = {heap_cap_mb} MiB"
+        formula_high = f"52% of {total_ram_mib} MiB rounded to 128 MiB = {mem_high_mb} MiB"
+        formula_max = f"70% of {total_ram_mib} MiB rounded to 128 MiB = {mem_max_mb} MiB"
         notes = [
-            f"Compact VM profile — cap Node V8 heap at {heap_cap_mb} MiB.",
-            f"Bound headless daemon cgroup at {mem_high_mb}M high / {mem_max_mb}M max.",
+            f"Compact memory tier: {heap_cap_mb} MiB V8 heap cap with {mem_high_mb} MiB soft / {mem_max_mb} MiB hard cgroup ceiling.",
         ]
     elif total_ram_gib <= 12.5:
         tier = "standard"
-        tier_label = "Standard VM (7–12 GiB RAM)"
+        tier_label = "Standard VM (7–12.5 GiB RAM)"
         heap_cap_mb = 3072
         mem_high_mb = 4096
         mem_max_mb = 5500
         swap_target_gb = 12 if disk_total_gib >= 30 else 6
         warn_ram_pct = 80.0
         danger_ram_pct = 90.0
+        formula_heap = "Standard tier baseline = 3072 MiB"
+        formula_high = "Standard tier baseline = 4096 MiB (4.0 GiB)"
+        formula_max = "Standard tier baseline = 5500 MiB (5.37 GiB)"
         notes = [
-            "Standard 8–12 GiB profile — 3072 MiB V8 heap cap + 4G/5500M headless cgroup.",
-            "Recommended >= 8 GiB swap cushion to absorb transient MCP spikes.",
+            "Standard memory tier: 3072 MiB V8 heap cap with 4096 MiB soft / 5500 MiB hard cgroup ceiling.",
+            "At least 8 GiB of swap is recommended to absorb transient Node/MCP allocations.",
         ]
     else:
         tier = "generous"
@@ -129,12 +137,22 @@ def compute_recommendations(total_ram_mib: int, swap_total_mib: int, disk_total_
         swap_target_gb = 8
         warn_ram_pct = 82.0
         danger_ram_pct = 92.0
+        formula_heap = "Workstation tier baseline = 4096 MiB"
+        formula_high = f"min(10240, 45% of {total_ram_mib} MiB rounded to 128 MiB) = {mem_high_mb} MiB"
+        formula_max = f"min(14336, 62% of {total_ram_mib} MiB rounded to 128 MiB) = {mem_max_mb} MiB"
         notes = [
-            f"Generous RAM profile — {heap_cap_mb} MiB V8 heap cap with {mem_high_mb}M/{mem_max_mb}M cgroup ceiling.",
+            f"Workstation memory tier: {heap_cap_mb} MiB V8 heap cap with {mem_high_mb} MiB soft / {mem_max_mb} MiB hard cgroup ceiling.",
         ]
 
     warn_disk_pct = 85.0 if disk_total_gib < 25 else 88.0
     danger_disk_pct = 92.0 if disk_total_gib < 25 else 95.0
+
+    # Safe upper bounds if the user chooses to raise headroom manually:
+    # keep at least 384 MiB (or 12% of RAM, whichever is larger) for kernel + OS + interactive shells.
+    min_os_reserve_mb = max(384, int(total_ram_mib * 0.12))
+    max_safe_ceiling_mb = max(mem_max_mb, _round_128(max(512, total_ram_mib - min_os_reserve_mb)))
+    max_safe_heap_mb = max(heap_cap_mb, min(8192, _round_128(total_ram_mib * 0.70)))
+    os_reserve_mb = max(0, total_ram_mib - mem_max_mb)
 
     return {
         "tier": tier,
@@ -150,7 +168,63 @@ def compute_recommendations(total_ram_mib: int, swap_total_mib: int, disk_total_
         "notes": notes,
         "swap_low_gib": 1.5 if total_ram_gib <= 3.5 else 4.0,
         "swap_present_gib": round(swap_total_mib / 1024.0, 2),
+        "rationale": {
+            "formula_heap": formula_heap,
+            "formula_high": formula_high,
+            "formula_max": formula_max,
+            "os_reserve_mb": int(os_reserve_mb),
+            "min_os_reserve_mb": int(min_os_reserve_mb),
+            "max_safe_ceiling_mb": int(max_safe_ceiling_mb),
+            "max_safe_heap_mb": int(max_safe_heap_mb),
+            "can_raise_ceiling": int(max_safe_ceiling_mb) > int(mem_max_mb),
+            "can_raise_heap": int(max_safe_heap_mb) > int(heap_cap_mb),
+        },
     }
+
+
+def load_headroom_overrides(state_dir: Path | None) -> Dict[str, int] | None:
+    if state_dir is None:
+        return None
+    override_path = state_dir / "headroom_overrides.json"
+    if not override_path.is_file():
+        return None
+    try:
+        data = json.loads(override_path.read_text(encoding="utf-8"))
+        if (
+            isinstance(data, dict)
+            and isinstance(data.get("heap_cap_mb"), int)
+            and isinstance(data.get("memory_high_mb"), int)
+            and isinstance(data.get("memory_max_mb"), int)
+        ):
+            return {
+                "heap_cap_mb": data["heap_cap_mb"],
+                "memory_high_mb": data["memory_high_mb"],
+                "memory_max_mb": data["memory_max_mb"],
+            }
+    except Exception:
+        pass
+    return None
+
+
+def validate_headroom_overrides(
+    profile: Dict[str, Any],
+    heap_cap_mb: int,
+    memory_high_mb: int,
+    memory_max_mb: int,
+) -> Tuple[bool, str]:
+    rat = profile["recommended"]["rationale"]
+    max_ceiling = int(rat["max_safe_ceiling_mb"])
+    max_heap = int(rat["max_safe_heap_mb"])
+    if heap_cap_mb < 256 or heap_cap_mb > max_heap:
+        return False, f"V8 heap cap must be between 256 and {max_heap} MiB on this VM."
+    if memory_high_mb < 256 or memory_high_mb >= memory_max_mb:
+        return False, "MemoryHigh must be at least 256 MiB and strictly less than MemoryMax."
+    if memory_max_mb > max_ceiling:
+        return (
+            False,
+            f"MemoryMax cannot exceed {max_ceiling} MiB (at least {rat['min_os_reserve_mb']} MiB must remain reserved for the kernel and OS).",
+        )
+    return True, "ok"
 
 
 def probe_system(state_dir: Path | None = None) -> Dict[str, Any]:
@@ -162,6 +236,14 @@ def probe_system(state_dir: Path | None = None) -> Dict[str, Any]:
     cpu_count = os.cpu_count() or 1
     recs = compute_recommendations(total_ram_mib, swap_total_mib, disk["total_gib"])
 
+    overrides = load_headroom_overrides(state_dir)
+    effective = {
+        "heap_cap_mb": overrides["heap_cap_mb"] if overrides else recs["heap_cap_mb"],
+        "memory_high_mb": overrides["memory_high_mb"] if overrides else recs["memory_high_mb"],
+        "memory_max_mb": overrides["memory_max_mb"] if overrides else recs["memory_max_mb"],
+        "mode": "custom" if overrides else "auto",
+    }
+
     profile: Dict[str, Any] = {
         "hostname": socket.gethostname(),
         "probed_at": now_iso(),
@@ -172,6 +254,7 @@ def probe_system(state_dir: Path | None = None) -> Dict[str, Any]:
         "swap_total_gib": round(swap_total_mib / 1024.0, 2),
         "disk_total_gib": disk["total_gib"],
         "recommended": recs,
+        "effective": effective,
         "first_launch": True,
     }
 
@@ -247,17 +330,54 @@ def apply_recommended_guardrails(
     state_dir: Path,
     daemon_unit: str = "antigravity-cli-daemon.service",
     restart_daemon: bool = True,
+    overrides: Dict[str, int] | None = None,
+    reset_overrides: bool = False,
 ) -> Dict[str, Any]:
-    """Apply probed recommended heap cap, systemd cgroup drop-in, CLI shims, and AGY wall hook."""
+    """Apply recommended or custom-validated heap cap, systemd cgroup drop-in, CLI shims, and AGY wall hook."""
+    override_path = state_dir / "headroom_overrides.json"
+    if reset_overrides and override_path.is_file():
+        try:
+            override_path.unlink()
+        except OSError:
+            pass
+
     profile = probe_system(state_dir)
     rec = profile["recommended"]
-    heap_mb = rec["heap_cap_mb"]
-    mem_high = f"{rec['memory_high_mb']}M"
-    mem_max = f"{rec['memory_max_mb']}M"
+
+    if overrides is not None:
+        h_mb = int(overrides["heap_cap_mb"])
+        hi_mb = int(overrides["memory_high_mb"])
+        mx_mb = int(overrides["memory_max_mb"])
+        valid, err_msg = validate_headroom_overrides(profile, h_mb, hi_mb, mx_mb)
+        if not valid:
+            return {"ok": False, "error": err_msg, "output": f"Validation error: {err_msg}"}
+        state_dir.mkdir(parents=True, exist_ok=True)
+        tmp = override_path.with_suffix(".tmp")
+        tmp.write_text(
+            json.dumps(
+                {
+                    "heap_cap_mb": h_mb,
+                    "memory_high_mb": hi_mb,
+                    "memory_max_mb": mx_mb,
+                    "updated_at": now_iso(),
+                },
+                indent=2,
+            )
+            + "\n",
+            encoding="utf-8",
+        )
+        os.replace(tmp, override_path)
+        profile = probe_system(state_dir)
+
+    eff = profile["effective"]
+    heap_mb = eff["heap_cap_mb"]
+    mem_high = f"{eff['memory_high_mb']}M"
+    mem_max = f"{eff['memory_max_mb']}M"
+    mode_label = "Custom Override" if eff["mode"] == "custom" else "Auto-Recommended"
     lines = [
         f"System Profile: {profile['hostname']} ({profile['ram_total_gib']} GiB RAM, "
         f"{profile['swap_total_gib']} GiB Swap, {profile['disk_total_gib']} GiB Disk, {profile['cpu_count']} vCPU)",
-        f"Tier: {rec['tier_label']}",
+        f"Tier: {rec['tier_label']} ({mode_label})",
         f"Applying: NODE_OPTIONS=--max-old-space-size={heap_mb}, MemoryHigh={mem_high}, MemoryMax={mem_max}",
     ]
 

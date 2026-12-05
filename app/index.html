@@ -750,7 +750,7 @@
       font-size: 0.74rem;
     }
 
-    /* Native Modal Dialogs (Console & Help Menu) */
+    /* Native Modal Dialogs (Console, Headroom & Help) */
     dialog.app-dialog {
       inline-size: min(860px, 95dvw);
       max-block-size: 88dvh;
@@ -761,9 +761,15 @@
       padding: 0;
     }
 
+    dialog.app-dialog:modal {
+      overscroll-behavior: contain;
+    }
+
     dialog.app-dialog::backdrop {
       background: rgba(2, 6, 23, 0.72);
       backdrop-filter: blur(3px);
+      overflow: hidden;
+      overscroll-behavior: contain;
     }
 
     .dialog-inner {
@@ -851,6 +857,82 @@
       padding: 0.08rem 0.35rem;
     }
 
+    .headroom-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(min(100%, 210px), 1fr));
+      gap: 0.75rem;
+      margin-block-start: 0.5rem;
+    }
+
+    .field-group {
+      display: grid;
+      gap: 0.28rem;
+    }
+
+    .field-group label {
+      font-size: 0.78rem;
+      font-weight: 600;
+      color: var(--text);
+    }
+
+    .field-group input[type="number"] {
+      inline-size: 100%;
+      padding: 0.45rem 0.6rem;
+      border-radius: 8px;
+      border: 1px solid var(--border);
+      background: var(--surface);
+      color: var(--text);
+      font-family: var(--font-mono);
+      font-size: 0.85rem;
+    }
+
+    .field-group input[type="number"]:user-invalid {
+      border-color: var(--danger);
+    }
+
+    .field-hint {
+      font-size: 0.72rem;
+      color: var(--muted);
+      font-family: var(--font-mono);
+    }
+
+    .headroom-formula-list {
+      display: grid;
+      gap: 0.35rem;
+      font-size: 0.8rem;
+    }
+
+    .headroom-formula-row {
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: space-between;
+      gap: 0.5rem;
+      padding-block-end: 0.3rem;
+      border-block-end: 1px dashed color-mix(in srgb, var(--border) 60%, transparent);
+    }
+
+    .headroom-formula-row span:first-child {
+      color: var(--muted);
+    }
+
+    .headroom-status {
+      font-size: 0.78rem;
+      font-family: var(--font-mono);
+      margin-block-start: 0.4rem;
+    }
+
+    .headroom-status[data-tone="danger"] {
+      color: var(--danger);
+    }
+
+    .headroom-status[data-tone="ok"] {
+      color: var(--ok);
+    }
+
+    .headroom-status[data-tone="warn"] {
+      color: var(--warn);
+    }
+
     footer.provenance {
       font-size: 0.72rem;
       color: var(--muted);
@@ -875,7 +957,7 @@
           <span class="dot"></span>
           <span id="overall-text">Checking...</span>
         </button>
-        <button type="button" class="btn btn-inline" id="strip-btn" aria-pressed="false" title="Toggle 3-Widget Strip Mode (s)">◫ Strip</button>
+        <button type="button" class="btn btn-inline" id="strip-btn" aria-pressed="false" title="Toggle Compact 3-Gauge Mode (s)">◫ Compact</button>
         <button type="button" class="btn btn-inline" id="refresh-btn" title="Refresh now (r)">↻</button>
         <button type="button" class="btn btn-inline" commandfor="log-dialog" command="show-modal" id="open-log-btn" title="Open Script Console">Console</button>
         <button type="button" class="btn btn-inline" commandfor="help-dialog" command="show-modal" id="open-help-btn" title="Open Help Guide (?)">? Help</button>
@@ -912,7 +994,7 @@
 
       <article class="card">
         <div class="card-header">
-          <h2>Swap Anti-OOM</h2>
+          <h2>Swap Utilization</h2>
           <span class="sub" id="swap-sub">-- / -- GiB</span>
         </div>
         <div class="gauge-row">
@@ -955,23 +1037,24 @@
       </article>
     </section>
 
-    <section class="card below-fold" id="profile-card" aria-label="Probed System Profile and Recommendations">
+    <section class="card below-fold" id="profile-card" aria-label="System Profile and Memory Headroom">
       <div class="card-header">
-        <h2>System Probe &amp; Recommended Guardrails</h2>
+        <h2>System Profile &amp; Memory Headroom</h2>
         <div class="header-controls">
           <span class="pill" id="profile-tier-pill" data-tone="ok"><span class="dot"></span><span id="profile-tier-text">Probing...</span></span>
+          <button type="button" class="btn btn-inline" commandfor="headroom-dialog" command="show-modal" id="open-headroom-btn" title="Inspect limit rationale and adjust memory headroom">Review Headroom</button>
           <button type="button" class="btn btn-inline btn-primary" data-action="apply-recommended" id="btn-apply-rec">
-            <span>⚡ Apply Recommended</span>
+            <span>Apply Recommended</span>
           </button>
         </div>
       </div>
       <div class="gauge-stats" style="grid-template-columns: repeat(auto-fit, minmax(min(100%, 190px), 1fr)); gap: 0.45rem 1.2rem;">
         <div class="stat-line"><span>Detected RAM / CPU</span><code id="prof-hw">--</code></div>
         <div class="stat-line"><span>Root Disk (/)</span><code id="prof-disk">--</code></div>
-        <div class="stat-line"><span>Rec. V8 Heap Cap</span><code id="prof-heap">--</code></div>
-        <div class="stat-line"><span>Rec. Cgroup High/Max</span><code id="prof-cg">--</code></div>
+        <div class="stat-line"><span>Active V8 Heap Cap</span><code id="prof-heap">--</code></div>
+        <div class="stat-line"><span>Cgroup High / Max</span><code id="prof-cg">--</code></div>
         <div class="stat-line"><span>AGY Wall Hook</span><code id="prof-wall">--</code></div>
-        <div class="stat-line"><span>Remote CLI</span><code>agy-vm-clean</code></div>
+        <div class="stat-line"><span>CLI Utility</span><code>agy-vm-clean</code></div>
       </div>
       <div id="prof-notes" style="font-size:0.78rem;color:var(--muted);"></div>
     </section>
@@ -994,48 +1077,48 @@
 
       <article class="card">
         <div class="card-header">
-          <h2>Custom AGY &amp; VM Script Actions</h2>
-          <span class="sub">1-Click Safe Runner</span>
+          <h2>Maintenance Actions</h2>
+          <span class="sub">Allowlisted Commands</span>
         </div>
         <div class="actions-grid">
           <button type="button" class="btn btn-primary" data-action="reap">
-            <span>🧹 Reap Orphans &amp; Chrome Hogs</span>
-            <small>Kill stopped T-state &amp; leaked MCPs</small>
+            <span>Reap Stopped &amp; Orphan Processes</span>
+            <small>Terminate T-state sessions &amp; orphaned MCPs</small>
           </button>
           <button type="button" class="btn" data-action="clean-disk">
-            <span>💾 Clean Disk Caches</span>
-            <small>npm/npx/pip/nvm &amp; agy.*.old</small>
+            <span>Clean Package Caches</span>
+            <small>npm, npx, pip, nvm &amp; agy.*.old backups</small>
           </button>
           <button type="button" class="btn" data-action="deep-clean">
-            <span>🔥 Deep Clean Disk</span>
-            <small>Caches + apt + journal + advice</small>
+            <span>Deep Clean Disk</span>
+            <small>Caches, apt, systemd journal &amp; disk report</small>
           </button>
           <button type="button" class="btn" data-action="restart-rc">
-            <span>🔄 Restart Headless Daemon</span>
+            <span>Restart Headless Daemon</span>
             <small>systemctl --user restart daemon</small>
           </button>
           <button type="button" class="btn" data-action="wall-test">
-            <span>📣 Test Wall Alert</span>
-            <small>Verify terminal wall &amp; AGY hook</small>
+            <span>Test Wall Notification</span>
+            <small>Verify terminal wall &amp; AGY session hook</small>
           </button>
           <button type="button" class="btn" data-action="board-check" id="btn-board-check">
-            <span>📋 Live Kanban Status</span>
+            <span>Kanban Queue Status</span>
             <small>board whoami + ready queue</small>
           </button>
           <button type="button" class="btn" data-action="daemon-logs" id="btn-daemon-logs" hidden>
-            <span>📜 Headless Service Logs</span>
+            <span>Headless Service Logs</span>
             <small>journalctl --user -n 35</small>
           </button>
           <button type="button" class="btn" data-action="audit">
-            <span>🩺 Full VM Diagnostic Audit</span>
-            <small>RAM, PSI, disk &amp; MCP report</small>
+            <span>VM Diagnostic Audit</span>
+            <small>RAM, PSI, disk &amp; MCP inventory</small>
           </button>
           <button type="button" class="btn" data-action="prune-check">
-            <span>🗂️ Transcript &amp; Extension Size</span>
-            <small>Check ~/.gemini footprint</small>
+            <span>Session &amp; Extension Footprint</span>
+            <small>Inspect ~/.gemini disk usage</small>
           </button>
           <button type="button" class="btn" data-action="agy-sync-dry" id="btn-agy-sync">
-            <span>☁️ Check AGY Add-on Sync</span>
+            <span>Check Add-on Sync</span>
             <small>agy-sync --dry-run</small>
           </button>
         </div>
@@ -1070,75 +1153,129 @@
     </article>
 
     <footer class="provenance below-fold">
-      Provenance: Google Antigravity Assistant • Origin: jlc-googlebook • Updated: 2026-12-05T14:45:00Z • Conversation: 13e35b56-9387-47aa-9667-0e5660418a18
+      Provenance: Google Antigravity Assistant • Origin: jlc-googlebook • Updated: 2026-12-05T17:20:00Z • Conversation: 8e542eca-25e2-4fe4-90ca-84ae01523612
     </footer>
   </div>
 
   <!-- Script Runner Console Modal -->
-  <dialog id="log-dialog" class="app-dialog">
+  <dialog id="log-dialog" class="app-dialog" aria-labelledby="dialog-title">
     <div class="dialog-inner">
       <div class="dialog-head">
-        <h3 id="dialog-title">Script Runner Console</h3>
-        <button type="button" class="btn btn-inline dialog-close" commandfor="log-dialog" command="close" id="close-log-btn">✕ Close</button>
+        <h3 id="dialog-title">Maintenance Output</h3>
+        <button type="button" class="btn btn-inline dialog-close" commandfor="log-dialog" command="close" id="close-log-btn">Close</button>
       </div>
-      <pre id="action-output">Select any script button to run it and stream the output here.</pre>
+      <pre id="action-output">Select a maintenance action to execute it and inspect its output here.</pre>
       <div class="dialog-foot">
         <span style="font-size:0.76rem;color:var(--muted)" id="dialog-status">Idle</span>
       </div>
     </div>
   </dialog>
 
-  <!-- Interactive Help Menu Modal -->
-  <dialog id="help-dialog" class="app-dialog">
+  <!-- Memory Headroom Review & Override Modal -->
+  <dialog id="headroom-dialog" class="app-dialog" aria-labelledby="headroom-title">
     <div class="dialog-inner">
       <div class="dialog-head">
-        <h3>AGY &amp; VM Memory Control — Help &amp; Quick Reference</h3>
-        <button type="button" class="btn btn-inline dialog-close" commandfor="help-dialog" command="close" id="close-help-btn">✕ Close</button>
+        <h3 id="headroom-title">Memory Headroom Review &amp; Configuration</h3>
+        <button type="button" class="btn btn-inline dialog-close" commandfor="headroom-dialog" command="close" id="close-headroom-btn">Close</button>
       </div>
       <div class="help-body">
         <section class="help-section">
-          <h4>1. What Problem This Solves</h4>
-          <p>On 8–9 GiB Linux VMs (Android 16 AVF Googlebooks, ChromeOS Crostini, WSL2, small cloud VMs), launching multiple Antigravity CLI (<code>agy</code>) sessions alongside <code>npx</code> MCP servers and <code>chrome-devtools-mcp</code> can commit 12+ GiB of memory and trigger kernel <code>global_oom</code> freezes.</p>
-          <p>This stack enforces a <strong>3-layer defense</strong>: isolated zero-MCP headless profile (<code>agy-headless</code>), V8 heap ceiling (<code>NODE_OPTIONS=--max-old-space-size=3072</code>), and cgroup v2 hard limits (<code>MemoryHigh=4G</code> / <code>MemoryMax=5500M</code>) backed by NVMe swap.</p>
+          <h4>Why These Limits Were Selected</h4>
+          <p id="hr-summary">Probing host memory allocation...</p>
+          <div class="headroom-formula-list" id="hr-formulas"></div>
         </section>
 
         <section class="help-section">
-          <h4>2. Long-and-Skinny App Window &amp; Strip Mode</h4>
+          <h4>Can You Increase Memory Headroom?</h4>
+          <p id="hr-guidance">Loading host capacity analysis...</p>
+        </section>
+
+        <section class="help-section">
+          <h4>Adjust Limits for This Host</h4>
+          <form id="headroom-form">
+            <div class="headroom-grid">
+              <div class="field-group">
+                <label for="input-heap-mb">Node V8 Heap Cap (MiB)</label>
+                <input type="number" id="input-heap-mb" name="heap_cap_mb" step="128" min="256" required>
+                <span class="field-hint" id="hint-heap-mb">Range: 256 – -- MiB</span>
+              </div>
+              <div class="field-group">
+                <label for="input-high-mb">Cgroup MemoryHigh (MiB)</label>
+                <input type="number" id="input-high-mb" name="memory_high_mb" step="128" min="256" required>
+                <span class="field-hint" id="hint-high-mb">Soft throttle threshold</span>
+              </div>
+              <div class="field-group">
+                <label for="input-max-mb">Cgroup MemoryMax (MiB)</label>
+                <input type="number" id="input-max-mb" name="memory_max_mb" step="128" min="512" required>
+                <span class="field-hint" id="hint-max-mb">Max safe ceiling: -- MiB</span>
+              </div>
+            </div>
+            <p class="headroom-status" id="hr-reserve-preview" data-tone="ok"></p>
+            <div style="display:flex;flex-wrap:wrap;gap:0.5rem;margin-block-start:0.75rem;">
+              <button type="submit" class="btn btn-inline btn-primary" id="btn-save-headroom">Apply Custom Limits</button>
+              <button type="button" class="btn btn-inline" id="btn-reset-headroom">Reset to Auto-Recommended</button>
+            </div>
+            <p class="headroom-status" id="hr-submit-status" aria-live="polite"></p>
+          </form>
+        </section>
+      </div>
+      <div class="dialog-foot">
+        <span style="font-size:0.75rem;color:var(--muted)">Changes update ~/.bash_aliases, systemd cgroup drop-in, and restart the headless daemon.</span>
+      </div>
+    </div>
+  </dialog>
+
+  <!-- Documentation & Quick Reference Modal -->
+  <dialog id="help-dialog" class="app-dialog" aria-labelledby="help-title">
+    <div class="dialog-inner">
+      <div class="dialog-head">
+        <h3 id="help-title">AGY &amp; VM Memory Control — Documentation</h3>
+        <button type="button" class="btn btn-inline dialog-close" commandfor="help-dialog" command="close" id="close-help-btn">Close</button>
+      </div>
+      <div class="help-body">
+        <section class="help-section">
+          <h4>1. Purpose &amp; Architecture</h4>
+          <p>AGY &amp; VM Memory Control monitors memory, swap, cgroup, and disk health on Linux VMs running the Antigravity CLI (<code>agy</code>). Multiple interactive CLI sessions and Node-based MCP servers can exceed VM memory limits and trigger kernel out-of-memory (OOM) freezes.</p>
+          <p id="help-host-limits">This host enforces three safeguards sized automatically to detected RAM: an isolated zero-MCP headless profile (<code>agy-headless</code>), a Node V8 heap cap (<code>NODE_OPTIONS</code>), and systemd cgroup v2 limits (<code>MemoryHigh</code> / <code>MemoryMax</code>). Open <strong>Review Headroom</strong> in the System Profile card to inspect the exact calculation or raise limits within safe bounds.</p>
+        </section>
+
+        <section class="help-section">
+          <h4>2. Telemetry Gauges</h4>
           <ul>
-            <li><strong>Auto-Compact Resize:</strong> Resize the standalone app window into either a <strong>wide horizontal ribbon</strong> (short height) or a <strong>narrow vertical side-dock</strong> — rings and typography automatically compact to fit all 3 top widgets cleanly with zero horizontal scrollbars.</li>
-            <li><strong>◫ Strip Toggle (<kbd>s</kbd>):</strong> Hides below-the-fold panels so ONLY the top bar and 3 gauges render. Clicking the top-right <strong>Issues</strong> pill automatically expands below-the-fold and jumps straight to open issues.</li>
+            <li><strong>VM RAM Pressure:</strong> Physical memory used vs. available, kernel <code>Committed_AS</code> virtual commitment, and Linux PSI (<code>some avg10</code>) memory stall percentage.</li>
+            <li><strong>Swap Utilization:</strong> Combined compressed RAM swap (<code>zram</code>) and disk swap usage, free swap capacity, and kernel <code>vm.swappiness</code>.</li>
+            <li><strong>Headless Cgroup:</strong> Current RSS of <code>antigravity-cli-daemon.service</code> relative to its enforced <code>MemoryMax</code> ceiling, plus verification that no local stdio MCP servers are running inside the headless service.</li>
           </ul>
         </section>
 
         <section class="help-section">
-          <h4>3. Reading the 3 Live Widgets</h4>
+          <h4>3. Compact Mode &amp; Window Layout</h4>
           <ul>
-            <li><strong>VM RAM Pressure:</strong> Physical RAM used vs available, <code>Committed_AS</code> (virtual commit load), and Linux PSI <code>some avg10</code> memory stall %.</li>
-            <li><strong>Swap Anti-OOM:</strong> Fast RAM-compressed <code>zram0</code> + NVMe <code>/swapfile</code> safety cushion that absorbs transient Node/MCP spikes.</li>
-            <li><strong>Headless Cgroup:</strong> Live memory inside <code>antigravity-cli-daemon.service</code> vs its <code>5.37 GiB</code> ceiling, verifying <code>Child MCPs = 0</code>.</li>
+            <li><strong>Responsive Docking:</strong> Resizing the window into a narrow vertical sidebar or short horizontal bar automatically switches the top gauges to a compact layout without horizontal scrolling.</li>
+            <li><strong>Compact Toggle (<kbd>s</kbd>):</strong> Shows only the header bar and three primary telemetry gauges. Selecting the top-right status indicator expands the full dashboard and scrolls to active issues.</li>
           </ul>
         </section>
 
         <section class="help-section">
-          <h4>4. Dynamic Issues &amp; Resolutions Feed</h4>
+          <h4>4. Issue Detection &amp; Maintenance Actions</h4>
           <ul>
-            <li><strong>Top-Right Status Pill:</strong> Dynamically reflects live open issues (e.g. suspended <code>Ctrl+Z</code> sessions, leaked <code>PPID=1</code> orphan MCPs, RAM spikes, stale Kanban polls). Click it to jump to the feed.</li>
-            <li><strong>Resolve &amp; Dismiss:</strong> Click inline fix buttons (such as <strong>🧹 Reap Orphan MCPs</strong>) to fix issues in place. Once cleared, items flip to <code>RESOLVED</code> and can be dismissed individually (<code>✕ Dismiss</code>) or in bulk (<code>Clear Resolved</code>).</li>
+            <li><strong>Active Issues:</strong> Automatically detects suspended (<code>Ctrl+Z</code> / <code>T</code>-state) CLI sessions, orphaned MCP servers (<code>PPID=1</code>), elevated RAM or disk usage, missing cgroup limits, and service errors.</li>
+            <li><strong>Remediation &amp; History:</strong> Open issues provide direct remediation actions. Once resolved, items remain visible in history until dismissed individually or cleared in bulk.</li>
           </ul>
         </section>
 
         <section class="help-section">
-          <h4>5. Remote AGY Wall Alerts &amp; Terminal Commands</h4>
+          <h4>5. CLI Reference &amp; Keyboard Shortcuts</h4>
           <ul>
-            <li><strong>Inline AGY Wall Alerts:</strong> Installed in <code>~/.gemini/config/hooks.json</code> (<code>SessionStart</code> + <code>PreInvocation</code>) and symlinked into headless remote-control sessions. Warns automatically when RAM, Swap, Cgroup, or Disk approaches limits.</li>
-            <li><code>agy-vm-clean status | reap | disk | restart-rc | probe | apply | wall-test</code>: Run directly from any local or remote AGY session.</li>
-            <li><code>agy-control</code> (or alias <code>agy-ui</code>): Open this dashboard in the host browser (0 MB VM Chrome overhead).</li>
-            <li><strong>Hotkeys:</strong> <kbd>?</kbd> Help Menu • <kbd>r</kbd> Refresh Now • <kbd>s</kbd> Toggle 3-Widget Strip Mode • <kbd>Esc</kbd> Close Dialog.</li>
+            <li><strong>Session Alerts:</strong> The hook in <code>~/.gemini/config/hooks.json</code> (<code>SessionStart</code> and <code>PreInvocation</code>) surfaces resource warnings directly inside local and remote-control <code>agy</code> sessions when thresholds are exceeded.</li>
+            <li><code>agy-vm-clean status | reap | disk | restart-rc | probe | apply | wall-test</code> — Run diagnostics or cleanup from any terminal or remote session.</li>
+            <li><code>agy-control</code> (alias <code>agy-ui</code>) — Start the local dashboard service if stopped and open it in the host browser.</li>
+            <li><strong>Shortcuts:</strong> <kbd>?</kbd> Documentation • <kbd>r</kbd> Refresh • <kbd>s</kbd> Compact Mode • <kbd>Esc</kbd> Close Dialog.</li>
           </ul>
         </section>
       </div>
       <div class="dialog-foot">
-        <span style="font-size:0.75rem;color:var(--muted)">Localhost-only (127.0.0.1) • Per-session CSRF protected • Zero external dependencies</span>
+        <span style="font-size:0.75rem;color:var(--muted)">Bound to 127.0.0.1 only • Per-session CSRF token • Allowlisted commands only</span>
       </div>
     </div>
   </dialog>
@@ -1152,6 +1289,7 @@
 
     const logDlg = document.getElementById('log-dialog');
     const helpDlg = document.getElementById('help-dialog');
+    const headroomDlg = document.getElementById('headroom-dialog');
 
     // Modern Web Guidance: feature-detect Invoker Commands (`commandForElement` on HTMLButtonElement.prototype)
     if (!('commandForElement' in HTMLButtonElement.prototype)) {
@@ -1160,6 +1298,8 @@
         document.getElementById('close-log-btn')?.addEventListener('click', () => logDlg.close());
         document.getElementById('open-help-btn')?.addEventListener('click', () => helpDlg.showModal());
         document.getElementById('close-help-btn')?.addEventListener('click', () => helpDlg.close());
+        document.getElementById('open-headroom-btn')?.addEventListener('click', () => headroomDlg.showModal());
+        document.getElementById('close-headroom-btn')?.addEventListener('click', () => headroomDlg.close());
       });
     }
 
@@ -1344,23 +1484,39 @@
           document.getElementById('slot4-value').textContent = d.cgroup.service_active ? 'active' : 'stopped';
         }
 
-        // Probed System Profile & Recommendations
+        // Probed System Profile & Memory Headroom
         if (d.system_profile && d.system_profile.recommended) {
           const prof = d.system_profile;
           const rec = prof.recommended;
+          const eff = prof.effective || rec;
+          const isCustom = eff.mode === 'custom';
           const tierPill = document.getElementById('profile-tier-pill');
           tierPill.dataset.tone = rec.tier === 'constrained' ? 'warn' : 'ok';
-          document.getElementById('profile-tier-text').textContent = rec.tier_label;
+          document.getElementById('profile-tier-text').textContent =
+            isCustom ? `${rec.tier_label} • Custom` : rec.tier_label;
           document.getElementById('prof-hw').textContent = `${prof.ram_total_gib} GiB • ${prof.cpu_count} vCPU`;
           if (d.disk) {
             document.getElementById('prof-disk').textContent = `${d.disk.used_pct}% (${d.disk.avail_gib}G free)`;
           }
-          document.getElementById('prof-heap').textContent = `${rec.heap_cap_mb} MiB`;
-          document.getElementById('prof-cg').textContent = `${rec.memory_high_mb}M / ${rec.memory_max_mb}M`;
+          document.getElementById('prof-heap').textContent = `${eff.heap_cap_mb} MiB${isCustom ? ' (custom)' : ''}`;
+          document.getElementById('prof-cg').textContent = `${eff.memory_high_mb}M / ${eff.memory_max_mb}M`;
           document.getElementById('prof-wall').textContent = d.wall_hook_installed ? 'Active (hooks.json)' : 'Not Installed';
           const notesEl = document.getElementById('prof-notes');
           if (Array.isArray(rec.notes) && rec.notes.length) {
             notesEl.textContent = rec.notes.join(' • ');
+          }
+
+          const helpHostEl = document.getElementById('help-host-limits');
+          if (helpHostEl) {
+            helpHostEl.innerHTML =
+              `On <strong>${escapeHtml(d.hostname)}</strong> (${prof.ram_total_gib} GiB RAM, ${escapeHtml(rec.tier_label)}), ` +
+              `active limits are <code>NODE_OPTIONS=--max-old-space-size=${eff.heap_cap_mb}</code> and ` +
+              `<code>MemoryHigh=${eff.memory_high_mb}M</code> / <code>MemoryMax=${eff.memory_max_mb}M</code>. ` +
+              `Select <strong>Review Headroom</strong> in the System Profile card to inspect the sizing formula or adjust limits within safe bounds.`;
+          }
+
+          if (!headroomDlg.open) {
+            populateHeadroomDialog(prof);
           }
         }
 
@@ -1439,6 +1595,134 @@
       }
     }
 
+    function populateHeadroomDialog(prof) {
+      if (!prof || !prof.recommended) return;
+      const rec = prof.recommended;
+      const eff = prof.effective || rec;
+      const rat = rec.rationale || {};
+      const ramMib = prof.ram_total_mib || Math.round((prof.ram_total_gib || 0) * 1024);
+      const maxSafeCeiling = rat.max_safe_ceiling_mb || rec.memory_max_mb;
+      const maxSafeHeap = rat.max_safe_heap_mb || rec.heap_cap_mb;
+      const minReserve = rat.min_os_reserve_mb || 384;
+
+      document.getElementById('hr-summary').textContent =
+        `${prof.hostname} reports ${prof.ram_total_gib} GiB (${ramMib} MiB) of VM RAM and ${prof.swap_total_gib} GiB of swap, ` +
+        `placing it in the ${rec.tier_label} tier. Limits are sized proportionally so the headless daemon cannot starve the kernel or interactive terminals.`;
+
+      const rows = [
+        ['Node V8 Heap Cap', rat.formula_heap || `${rec.heap_cap_mb} MiB`],
+        ['Cgroup MemoryHigh (soft throttle)', rat.formula_high || `${rec.memory_high_mb} MiB`],
+        ['Cgroup MemoryMax (hard ceiling)', rat.formula_max || `${rec.memory_max_mb} MiB`],
+        ['Reserved for Kernel & Terminals', `${rat.os_reserve_mb ?? Math.max(0, ramMib - rec.memory_max_mb)} MiB (minimum safe reserve: ${minReserve} MiB)`],
+        ['Current Mode', eff.mode === 'custom' ? `Custom Override (${eff.heap_cap_mb}M heap, ${eff.memory_high_mb}M / ${eff.memory_max_mb}M cgroup)` : 'Auto-Recommended'],
+      ];
+      document.getElementById('hr-formulas').innerHTML = rows.map(([k, v]) =>
+        `<div class="headroom-formula-row"><span>${escapeHtml(k)}</span><code>${escapeHtml(v)}</code></div>`
+      ).join('');
+
+      const canRaise = maxSafeCeiling > rec.memory_max_mb || maxSafeHeap > rec.heap_cap_mb;
+      document.getElementById('hr-guidance').textContent = canRaise
+        ? `Yes — on this ${prof.ram_total_gib} GiB VM you can safely raise Cgroup MemoryMax up to ${maxSafeCeiling} MiB (and V8 Heap Cap up to ${maxSafeHeap} MiB) while keeping at least ${minReserve} MiB reserved for the OS. To go higher than ${maxSafeCeiling} MiB, increase the Linux VM memory allocation in your host OS settings.`
+        : `This VM is already near its safe cgroup ceiling (${maxSafeCeiling} MiB out of ${ramMib} MiB total RAM, preserving ${minReserve} MiB for the kernel and OS). To allocate more memory, increase the Linux VM RAM size in your host OS settings (for example, ChromeOS Settings -> Developers -> Linux development environment).`;
+
+      const inHeap = document.getElementById('input-heap-mb');
+      const inHigh = document.getElementById('input-high-mb');
+      const inMax = document.getElementById('input-max-mb');
+      inHeap.max = String(maxSafeHeap);
+      inHigh.max = String(Math.max(256, maxSafeCeiling - 128));
+      inMax.max = String(maxSafeCeiling);
+      inHeap.value = String(eff.heap_cap_mb);
+      inHigh.value = String(eff.memory_high_mb);
+      inMax.value = String(eff.memory_max_mb);
+
+      document.getElementById('hint-heap-mb').textContent = `Allowed: 256 – ${maxSafeHeap} MiB (rec: ${rec.heap_cap_mb})`;
+      document.getElementById('hint-high-mb').textContent = `Must be < MemoryMax (rec: ${rec.memory_high_mb})`;
+      document.getElementById('hint-max-mb').textContent = `Allowed: 512 – ${maxSafeCeiling} MiB (rec: ${rec.memory_max_mb})`;
+      document.getElementById('hr-submit-status').textContent = '';
+      updateHeadroomPreview();
+    }
+
+    function updateHeadroomPreview() {
+      const prof = lastPayload?.system_profile;
+      if (!prof) return;
+      const ramMib = prof.ram_total_mib || Math.round((prof.ram_total_gib || 0) * 1024);
+      const minReserve = prof.recommended?.rationale?.min_os_reserve_mb || 384;
+      const highVal = Number(document.getElementById('input-high-mb').value || 0);
+      const maxVal = Number(document.getElementById('input-max-mb').value || 0);
+      const reserve = ramMib - maxVal;
+      const preview = document.getElementById('hr-reserve-preview');
+      if (highVal >= maxVal) {
+        preview.dataset.tone = 'danger';
+        preview.textContent = 'Invalid: MemoryHigh must be strictly less than MemoryMax.';
+      } else if (reserve < minReserve) {
+        preview.dataset.tone = 'danger';
+        preview.textContent = `Unsafe: leaves only ${reserve} MiB for the kernel/OS (minimum safe reserve is ${minReserve} MiB).`;
+      } else if (reserve < minReserve + 256) {
+        preview.dataset.tone = 'warn';
+        preview.textContent = `Tight reserve: ${reserve} MiB left for kernel, OS services, and interactive terminals.`;
+      } else {
+        preview.dataset.tone = 'ok';
+        preview.textContent = `OS & terminal reserve: ${reserve} MiB (${(reserve / 1024).toFixed(2)} GiB) remaining out of ${ramMib} MiB.`;
+      }
+    }
+
+    ['input-heap-mb', 'input-high-mb', 'input-max-mb'].forEach((id) => {
+      document.getElementById(id)?.addEventListener('input', updateHeadroomPreview);
+    });
+
+    document.getElementById('open-headroom-btn')?.addEventListener('click', () => {
+      if (lastPayload?.system_profile) populateHeadroomDialog(lastPayload.system_profile);
+    });
+
+    async function submitHeadroom(payload) {
+      const statusEl = document.getElementById('hr-submit-status');
+      const saveBtn = document.getElementById('btn-save-headroom');
+      const resetBtn = document.getElementById('btn-reset-headroom');
+      saveBtn.disabled = true;
+      resetBtn.disabled = true;
+      statusEl.dataset.tone = 'ok';
+      statusEl.textContent = 'Applying limits and reloading systemd...';
+      try {
+        const res = await fetch('/api/headroom', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            'X-GB-Token': CSRF_TOKEN,
+          },
+          body: JSON.stringify(payload),
+        });
+        const data = await res.json();
+        if (!res.ok || !data.ok) {
+          statusEl.dataset.tone = 'danger';
+          statusEl.textContent = data.output || data.error || 'Failed to apply limits.';
+        } else {
+          statusEl.dataset.tone = 'ok';
+          statusEl.textContent = `Applied in ${data.duration_s}s.`;
+          await refreshStatus();
+          if (lastPayload?.system_profile) populateHeadroomDialog(lastPayload.system_profile);
+        }
+      } catch (err) {
+        statusEl.dataset.tone = 'danger';
+        statusEl.textContent = `Request failed: ${err.message}`;
+      } finally {
+        saveBtn.disabled = false;
+        resetBtn.disabled = false;
+      }
+    }
+
+    document.getElementById('headroom-form')?.addEventListener('submit', (e) => {
+      e.preventDefault();
+      submitHeadroom({
+        heap_cap_mb: Number(document.getElementById('input-heap-mb').value),
+        memory_high_mb: Number(document.getElementById('input-high-mb').value),
+        memory_max_mb: Number(document.getElementById('input-max-mb').value),
+      });
+    });
+
+    document.getElementById('btn-reset-headroom')?.addEventListener('click', () => {
+      submitHeadroom({ reset: true });
+    });
+
     document.getElementById('refresh-btn').addEventListener('click', refreshStatus);
 
     // Top-right dynamic issues button expands Strip Mode if hidden and scrolls to Issues
@@ -1482,16 +1766,16 @@
       });
     });
 
-    // Keyboard shortcuts: '?' Help, 'r' Refresh, 's' Strip Mode
+    // Keyboard shortcuts: '?' Help, 'r' Refresh, 's' Compact Mode
     document.addEventListener('keydown', (e) => {
       if (e.target.matches('input, textarea, select') || e.metaKey || e.ctrlKey || e.altKey) return;
-      if (e.key === '?') {
+      if (e.key === '?' && !headroomDlg.open) {
         e.preventDefault();
         helpDlg.open ? helpDlg.close() : helpDlg.showModal();
-      } else if (e.key === 'r' && !logDlg.open && !helpDlg.open) {
+      } else if (e.key === 'r' && !logDlg.open && !helpDlg.open && !headroomDlg.open) {
         e.preventDefault();
         refreshStatus();
-      } else if (e.key === 's' && !logDlg.open && !helpDlg.open) {
+      } else if (e.key === 's' && !logDlg.open && !helpDlg.open && !headroomDlg.open) {
         e.preventDefault();
         applyStripMode(document.body.dataset.strip !== 'true');
       }

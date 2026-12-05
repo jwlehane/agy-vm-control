@@ -99,9 +99,9 @@ PYEOF
 
 if [[ "$WITH_HEADLESS" -eq 1 ]]; then
     /usr/bin/python3 "$REPO_DIR/app/system_probe.py" --apply --no-restart
-    loginctl enable-linger "$USER" 2>/dev/null || true
 fi
 
+loginctl enable-linger "$USER" 2>/dev/null || true
 systemctl --user daemon-reload
 systemctl --user enable --now agy-vm-dashboard.service
 systemctl --user restart agy-vm-dashboard.service
