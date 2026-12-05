@@ -77,6 +77,7 @@ def detect_capabilities() -> Dict[str, bool]:
     )
     return {
         "kanban": board_bin.is_file() or kanban_state.is_file(),
+        "kanban_poller": kanban_state.is_file(),
         "agy_sync": has_agy_sync,
     }
 
@@ -89,6 +90,7 @@ def build_allowed_actions() -> Dict[str, List[str]]:
     actions: Dict[str, List[str]] = {
         "reap": ["/bin/bash", opt_script, "reap"],
         "clean-disk": ["/bin/bash", opt_script, "clean-disk"],
+        "deep-clean": ["/bin/bash", opt_script, "deep-clean"],
         "apply-recommended": ["/usr/bin/python3", probe_script, "--apply"],
         "wall-test": ["/bin/bash", clean_cli, "wall-test"],
         "audit": ["/bin/bash", opt_script, "audit"],
@@ -502,9 +504,9 @@ def sync_issues_and_guardrails(
         active_detectors["live:disk_pressure"] = {
             "severity": sev,
             "title": f"Root disk (/) running low ({disk['used_pct']}% used, {disk['avail_gib']} GiB free)",
-            "detail": f"Used {disk['used_gib']}/{disk['total_gib']} GiB on /. Full disks break terminal launch & AGY state writes.",
-            "fix_action": "clean-disk",
-            "fix_label": "🧹 Clean Disk Caches",
+            "detail": f"Used {disk['used_gib']}/{disk['total_gib']} GiB on /. Deep clean clears npm/npx/pip/nvm caches, stale agy.*.old backups, apt & journal.",
+            "fix_action": "deep-clean",
+            "fix_label": "🔥 Deep Clean Disk",
             "auto_resolution": f"Root disk pressure cleared ({disk['avail_gib']} GiB free).",
         }
 
@@ -763,7 +765,7 @@ def collect_status() -> Dict[str, Any]:
         bashrc_clean=bashrc_clean,
         heap_alias_ok=heap_alias_ok,
         wall_hook_ok=wall_hook_ok,
-        has_kanban=caps["kanban"],
+        has_kanban=caps["kanban_poller"],
         poll_age_s=poll_age_s,
     )
 
@@ -779,7 +781,12 @@ def collect_status() -> Dict[str, Any]:
         "system_profile": profile,
         "wall_hook_installed": wall_hook_ok,
         "cgroup": {**cp["cgroup"], "service_active": active_rc},
-        "kanban": {"enabled": caps["kanban"], "ready_count": kanban_ready, "poll_age_s": poll_age_s},
+        "kanban": {
+            "enabled": caps["kanban"],
+            "poller_enabled": caps["kanban_poller"],
+            "ready_count": kanban_ready,
+            "poll_age_s": poll_age_s,
+        },
         "issues": issue_bundle["issues"],
         "issues_summary": issue_bundle["issues_summary"],
         "guardrails": issue_bundle["guardrails"],

@@ -4,7 +4,8 @@
 # Designed to be run directly from any terminal or remote `agy` session:
 #   agy-vm-clean status       # Quick RAM, swap, disk, cgroup & recommendation summary
 #   agy-vm-clean reap         # Reap suspended Ctrl+Z agy, automation Chrome & orphan MCPs
-#   agy-vm-clean disk         # Safely clear ~/.npm/_cacache, ~/.npm/_npx, ~/.cache/pip
+#   agy-vm-clean disk         # Safely clear npm/npx/pip/nvm caches & stale agy.*.old
+#   agy-vm-clean deep-clean   # Aggressive safe clean (disk + old logs + apt + journal + advice)
 #   agy-vm-clean restart-rc   # Cleanly restart antigravity-cli-daemon.service
 #   agy-vm-clean audit        # Full diagnostic report
 #   agy-vm-clean probe        # Show probed hardware specs & recommended limits
@@ -70,6 +71,10 @@ PYEOF
     exec /bin/bash "$OPT_SCRIPT" clean-disk
     ;;
 
+  deep-clean)
+    exec /bin/bash "$OPT_SCRIPT" deep-clean
+    ;;
+
   restart-rc)
     echo "Restarting $DAEMON_UNIT..."
     systemctl --user restart "$DAEMON_UNIT"
@@ -105,7 +110,7 @@ PYEOF
     ;;
 
   *)
-    echo "Usage: agy-vm-clean {status|reap|disk|restart-rc|audit|prune-agy [--apply]|probe|apply|wall-test}"
+    echo "Usage: agy-vm-clean {status|reap|disk|deep-clean|restart-rc|audit|prune-agy [--apply]|probe|apply|wall-test}"
     exit 1
     ;;
 esac

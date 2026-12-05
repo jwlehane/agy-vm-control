@@ -5,7 +5,8 @@
 # Usage:
 #   bash scripts/agy-vm-optimizer.sh audit            # Safe read-only diagnostic report
 #   bash scripts/agy-vm-optimizer.sh reap             # Reap suspended Ctrl+Z agy & leaked MCPs
-#   bash scripts/agy-vm-optimizer.sh clean-disk       # Safely clear npm/npx/pip caches
+#   bash scripts/agy-vm-optimizer.sh clean-disk       # Safely clear npm/npx/pip/nvm caches & agy.*.old
+#   bash scripts/agy-vm-optimizer.sh deep-clean       # Aggressive safe clean + apt/journal + disk advice
 #   bash scripts/agy-vm-optimizer.sh prune-agy        # Check/archive >14d transcripts
 #   bash scripts/agy-vm-optimizer.sh optimize         # Configure swapfile, sysctl & shell heap cap
 set -euo pipefail
@@ -100,12 +101,12 @@ run_reap() {
 }
 
 run_clean_disk() {
-  banner "CLEANING REGENERABLE CACHES (NPM / NPX / PIP)"
+  banner "CLEANING REGENERABLE CACHES & STALE AGY BACKUPS"
   echo "Disk before cleanup:"
   df -h / "$HOME" 2>/dev/null | awk '!seen[$0]++'
   echo ""
 
-  for target in "$HOME/.npm/_cacache" "$HOME/.npm/_npx" "$HOME/.npm/_logs" "$HOME/.cache/pip"; do
+  for target in "$HOME/.npm/_cacache" "$HOME/.npm/_npx" "$HOME/.npm/_logs" "$HOME/.cache/pip" "$HOME/.nvm/.cache"; do
     if [[ -e "$target" ]]; then
       sz="$(du -sh "$target" 2>/dev/null | cut -f1 || echo '?')"
       echo "Removing $target ($sz)..."
@@ -113,9 +114,64 @@ run_clean_disk() {
     fi
   done
 
+  shopt -s nullglob
+  OLD_AGYS=("$HOME/.local/bin/agy."*.old)
+  shopt -u nullglob
+  if (( ${#OLD_AGYS[@]} > 0 )); then
+    for old_bin in "${OLD_AGYS[@]}"; do
+      sz="$(du -sh "$old_bin" 2>/dev/null | cut -f1 || echo '?')"
+      echo "Removing stale AGY update backup $old_bin ($sz)..."
+      rm -f "$old_bin"
+    done
+  fi
+
+  sync 2>/dev/null || true
+  sleep 1
   echo ""
   echo "Disk after cleanup:"
   df -h / "$HOME" 2>/dev/null | awk '!seen[$0]++'
+}
+
+run_deep_clean() {
+  run_clean_disk
+
+  banner "DEEP CLEAN: AGY LOGS, APT CACHE & SYSTEMD JOURNAL"
+  if [[ -d "$HOME/.gemini/antigravity-cli/log" ]]; then
+    OLD_LOGS="$(find "$HOME/.gemini/antigravity-cli/log" -type f -mtime +7 2>/dev/null | wc -l || echo 0)"
+    if (( OLD_LOGS > 0 )); then
+      echo "Removing $OLD_LOGS AGY log file(s) older than 7 days..."
+      find "$HOME/.gemini/antigravity-cli/log" -type f -mtime +7 -delete 2>/dev/null || true
+    else
+      echo "No AGY logs older than 7 days."
+    fi
+  fi
+
+  if command -v sudo >/dev/null 2>&1 && sudo -n true 2>/dev/null; then
+    if command -v apt-get >/dev/null 2>&1; then
+      echo "Running sudo apt-get clean..."
+      sudo -n apt-get clean || true
+    fi
+    if command -v journalctl >/dev/null 2>&1; then
+      echo "Vacuuming systemd journal to 16M..."
+      sudo -n journalctl --vacuum-size=16M || true
+    fi
+  else
+    echo "(Skipping apt/journal cleanup — passwordless sudo not available.)"
+  fi
+
+  sync 2>/dev/null || true
+  sleep 1
+  echo ""
+  echo "Disk after deep clean:"
+  df -h / "$HOME" 2>/dev/null | awk '!seen[$0]++'
+
+  banner "TOP REMAINING USER FOOTPRINT (RECOMMENDATIONS)"
+  du -sh "$HOME/.gemini/antigravity-cli/conversations" \
+         "$HOME/.gemini/antigravity-cli/brain" \
+         "$HOME/.gemini/extensions/"* \
+         "$HOME/.config/chromium" 2>/dev/null | sort -hr | head -n 10 || true
+  echo ""
+  echo "Tip: Run 'agy-vm-clean prune-agy --apply' to archive & prune transcripts >14 days old."
 }
 
 run_prune_agy() {
@@ -174,10 +230,11 @@ case "$CMD" in
   audit)      run_audit ;;
   reap)       run_reap ;;
   clean-disk) run_clean_disk ;;
+  deep-clean) run_deep_clean ;;
   prune-agy)  run_prune_agy "$@" ;;
   optimize)   run_optimize ;;
   *)
-    echo "Usage: bash $0 {audit|reap|clean-disk|prune-agy [--apply]|optimize}"
+    echo "Usage: bash $0 {audit|reap|clean-disk|deep-clean|prune-agy [--apply]|optimize}"
     exit 1
     ;;
 esac

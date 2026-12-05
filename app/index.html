@@ -1004,7 +1004,11 @@
           </button>
           <button type="button" class="btn" data-action="clean-disk">
             <span>💾 Clean Disk Caches</span>
-            <small>Clear ~/.npm/_npx, _cacache &amp; pip</small>
+            <small>npm/npx/pip/nvm &amp; agy.*.old</small>
+          </button>
+          <button type="button" class="btn" data-action="deep-clean">
+            <span>🔥 Deep Clean Disk</span>
+            <small>Caches + apt + journal + advice</small>
           </button>
           <button type="button" class="btn" data-action="restart-rc">
             <span>🔄 Restart Headless Daemon</span>
@@ -1326,11 +1330,12 @@
         document.getElementById('cg-mcps').textContent = String(d.cgroup.headless_mcp_count);
 
         // Capability-aware buttons & 4th stat slot (portable across non-Kanban VMs)
-        const hasKanban = Boolean(d.kanban?.enabled);
-        document.getElementById('btn-board-check').hidden = !hasKanban;
-        document.getElementById('btn-daemon-logs').hidden = hasKanban;
+        const hasKanbanCli = Boolean(d.kanban?.enabled);
+        const hasKanbanPoller = Boolean(d.kanban?.poller_enabled);
+        document.getElementById('btn-board-check').hidden = !hasKanbanCli;
+        document.getElementById('btn-daemon-logs').hidden = hasKanbanCli;
         document.getElementById('btn-agy-sync').hidden = !d.capabilities?.agy_sync;
-        if (hasKanban) {
+        if (hasKanbanPoller) {
           document.getElementById('slot4-label').textContent = 'Kanban Ready';
           const ageTxt = d.kanban.poll_age_s >= 0 ? `${d.kanban.poll_age_s}s` : 'n/a';
           document.getElementById('slot4-value').textContent = `${d.kanban.ready_count} (${ageTxt})`;
