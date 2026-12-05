@@ -2,9 +2,9 @@
 """app/server.py — AGY & VM Memory Control
 
 Portable, zero-dependency (Python 3 stdlib) local telemetry server, stateful
-issue/resolution ledger, and CSRF-protected script runner for Linux VMs running
-Google Antigravity CLI (`agy`) on memory-constrained devices (Android 16 AVF /
-Googlebook, ChromeOS Crostini, WSL2, or lightweight cloud devboxes).
+issue/resolution ledger, and CSRF-protected maintenance runner for Linux VMs
+running Google Antigravity CLI (`agy`) on memory-constrained devices (Android 16
+AVF, ChromeOS Crostini, WSL2, or lightweight cloud devboxes).
 
 Provenance:
 - Assistant Involvement: Created & generalized with Google Antigravity Assistant
@@ -39,14 +39,12 @@ from system_probe import apply_recommended_guardrails, collect_disk_usage, probe
 REAL_HOME = Path(os.environ.get("AGY_CONTROL_USER_HOME") or Path.home())
 UID = os.getuid()
 
-# Preserve existing state dir on jlc-googlebook; default to XDG_STATE_HOME elsewhere
-_legacy_state = REAL_HOME / ".local/state/gb-agy-control"
 _xdg_state = Path(os.environ.get("XDG_STATE_HOME") or (REAL_HOME / ".local/state")) / "agy-vm-control"
-STATE_DIR = Path(os.environ.get("AGY_CONTROL_STATE_DIR") or (_legacy_state if _legacy_state.is_dir() else _xdg_state))
+STATE_DIR = Path(os.environ.get("AGY_CONTROL_STATE_DIR") or _xdg_state)
 LEDGER_PATH = STATE_DIR / "issues_ledger.json"
 
-HOST = os.environ.get("GB_CONTROL_HOST", os.environ.get("AGY_CONTROL_HOST", "127.0.0.1"))
-PORT = int(os.environ.get("GB_CONTROL_PORT", os.environ.get("AGY_CONTROL_PORT", "8765")))
+HOST = os.environ.get("AGY_CONTROL_HOST", "127.0.0.1")
+PORT = int(os.environ.get("AGY_CONTROL_PORT", "8765"))
 DAEMON_UNIT = os.environ.get("AGY_DAEMON_UNIT", "antigravity-cli-daemon.service")
 SYSTEM_PROFILE: Dict[str, Any] = probe_system(STATE_DIR)
 EXPECTED_HEAP_MB = os.environ.get("AGY_HEAP_CAP_MB") or str(SYSTEM_PROFILE["effective"]["heap_cap_mb"])
@@ -61,23 +59,19 @@ CGROUP_DIR = Path(
 
 
 def resolve_optimizer_script() -> Path:
-    host_script = REAL_HOME / "gb-hp14-optimizer.sh"
-    if host_script.is_file():
-        return host_script
+    custom = os.environ.get("AGY_OPTIMIZER_SCRIPT")
+    if custom and Path(custom).is_file():
+        return Path(custom)
     return REPO_DIR / "scripts/agy-vm-optimizer.sh"
 
 
 def detect_capabilities() -> Dict[str, bool]:
-    board_bin = REAL_HOME / ".local/bin/board"
-    kanban_state = REAL_HOME / ".local/state/jlc-board/status.json"
     agy_sync_bin = shutil.which("agy-sync") or (REAL_HOME / ".local/bin/agy-sync")
     has_agy_sync = bool(
         (isinstance(agy_sync_bin, str) and Path(agy_sync_bin).exists())
         or (isinstance(agy_sync_bin, Path) and agy_sync_bin.exists())
     )
     return {
-        "kanban": board_bin.is_file() or kanban_state.is_file(),
-        "kanban_poller": kanban_state.is_file(),
         "agy_sync": has_agy_sync,
     }
 
@@ -111,19 +105,6 @@ def build_allowed_actions() -> Dict[str, List[str]]:
     }
 
     caps = detect_capabilities()
-    if caps["kanban"]:
-        sync_part = (
-            f"{REAL_HOME}/.local/bin/jlc-node-sync.sh && echo '' && "
-            if (REAL_HOME / ".local/bin/jlc-node-sync.sh").is_file()
-            else ""
-        )
-        actions["board-check"] = [
-            "/bin/bash",
-            "-c",
-            sync_part
-            + f"echo '=== BOARD WHOAMI ===' && {REAL_HOME}/.local/bin/board whoami && echo '' && "
-            + f"echo '=== READY CARDS ===' && {REAL_HOME}/.local/bin/board list --status ready | head -n 20",
-        ]
     if caps["agy_sync"]:
         sync_exe = shutil.which("agy-sync") or str(REAL_HOME / ".local/bin/agy-sync")
         actions["agy-sync-dry"] = [sync_exe, "--dry-run"]
@@ -443,12 +424,9 @@ def sync_issues_and_guardrails(
     profile: Dict[str, Any],
     cp: Dict[str, Any],
     active_rc: bool,
-    dup_units: List[str],
     bashrc_clean: bool,
     heap_alias_ok: bool,
     wall_hook_ok: bool,
-    has_kanban: bool,
-    poll_age_s: int,
 ) -> Dict[str, Any]:
     """Evaluate live machine issues, reconcile open->resolved transitions, and persist ledger."""
     active_detectors: Dict[str, Dict[str, Any]] = {}
@@ -560,25 +538,14 @@ def sync_issues_and_guardrails(
             "auto_resolution": f"Swap buffer expanded ({ms['swap']['total_gib']} GiB active).",
         }
 
-    if dup_units or not bashrc_clean:
+    if not bashrc_clean:
         active_detectors["live:dup_hooks"] = {
             "severity": "warn",
-            "title": "Duplicate startup unit or .bashrc autostart hook detected",
-            "detail": f"enabled_duplicates={dup_units}, bashrc_clean={bashrc_clean}.",
+            "title": "Shell autostart hook for agy remote-control detected in .bashrc",
+            "detail": "Remove 'agy remote-control start' from ~/.bashrc and rely on systemd --user instead to prevent duplicate daemons.",
             "fix_action": "audit",
             "fix_label": "Inspect Startup Hooks",
-            "auto_resolution": "Duplicate startup hooks cleared.",
-        }
-
-    if has_kanban and (poll_age_s < 0 or poll_age_s > 600):
-        age_lbl = "never" if poll_age_s < 0 else f"{poll_age_s}s ago"
-        active_detectors["live:kanban_stale"] = {
-            "severity": "warn",
-            "title": f"Kanban board poll is stale (last poll: {age_lbl})",
-            "detail": "Board host SSH/Tailscale may have been temporarily unreachable while asleep.",
-            "fix_action": "board-check",
-            "fix_label": "Sync & Poll Board",
-            "auto_resolution": f"Kanban board connectivity restored (latest poll {max(0, poll_age_s)}s ago).",
+            "auto_resolution": "Duplicate .bashrc startup hook cleared.",
         }
 
     ts = now_iso()
@@ -663,7 +630,7 @@ def sync_issues_and_guardrails(
         {"name": "Swap Capacity", "ok": ms["swap"]["total_gib"] >= swap_low_gib},
         {"name": "Root Disk Headroom", "ok": disk["used_pct"] < warn_disk},
         {"name": "AGY Wall Alert Hook", "ok": wall_hook_ok},
-        {"name": "No Duplicate Hooks", "ok": not dup_units and bashrc_clean},
+        {"name": "No Duplicate Hooks", "ok": bashrc_clean},
     ]
 
     public_items = [{k: v for k, v in it.items() if k != "pending_resolution"} for it in merged]
@@ -723,32 +690,9 @@ def collect_status() -> Dict[str, Any]:
         ).stdout.strip()
         == "active"
     )
-    dup_units = []
-    for u in ("gb-board-listener.service", "jlc-board-listener.service", "jlc-board-worker.timer"):
-        st = subprocess.run(
-            ["systemctl", "--user", "is-enabled", u],
-            capture_output=True,
-            text=True,
-            timeout=3,
-            check=False,
-        ).stdout.strip()
-        if st == "enabled":
-            dup_units.append(u)
-
     bashrc_clean = "agy remote-control start" not in read_text(REAL_HOME / ".bashrc")
     aliases_txt = read_text(REAL_HOME / ".bash_aliases") + "\n" + read_text(REAL_HOME / ".bashrc")
     heap_alias_ok = "--max-old-space-size=" in aliases_txt
-
-    kanban_status_path = REAL_HOME / ".local/state/jlc-board/status.json"
-    kanban_ready = 0
-    poll_age_s = -1
-    if caps["kanban"] and kanban_status_path.is_file():
-        try:
-            kd = json.loads(kanban_status_path.read_text(encoding="utf-8"))
-            kanban_ready = int(kd.get("ready_count", 0))
-            poll_age_s = max(0, int(time.time() - float(kd.get("last_poll", 0))))
-        except Exception:
-            pass
 
     uptime_sec = float((read_text(Path("/proc/uptime"), "0 0").split() or ["0"])[0])
     mins = int(uptime_sec // 60)
@@ -761,12 +705,9 @@ def collect_status() -> Dict[str, Any]:
         profile=profile,
         cp=cp,
         active_rc=active_rc,
-        dup_units=dup_units,
         bashrc_clean=bashrc_clean,
         heap_alias_ok=heap_alias_ok,
         wall_hook_ok=wall_hook_ok,
-        has_kanban=caps["kanban_poller"],
-        poll_age_s=poll_age_s,
     )
 
     return {
@@ -781,12 +722,6 @@ def collect_status() -> Dict[str, Any]:
         "system_profile": profile,
         "wall_hook_installed": wall_hook_ok,
         "cgroup": {**cp["cgroup"], "service_active": active_rc},
-        "kanban": {
-            "enabled": caps["kanban"],
-            "poller_enabled": caps["kanban_poller"],
-            "ready_count": kanban_ready,
-            "poll_age_s": poll_age_s,
-        },
         "issues": issue_bundle["issues"],
         "issues_summary": issue_bundle["issues_summary"],
         "guardrails": issue_bundle["guardrails"],
@@ -836,10 +771,12 @@ class DashboardHandler(BaseHTTPRequestHandler):
             self._send_bytes(HTTPStatus.NOT_FOUND, "text/plain; charset=utf-8", b"Not found")
 
     def do_POST(self) -> None:
+        global SYSTEM_PROFILE, EXPECTED_HEAP_MB
         if not self._check_host():
             self._send_bytes(HTTPStatus.FORBIDDEN, "text/plain; charset=utf-8", b"Forbidden host")
             return
-        if self.headers.get("X-GB-Token") != CSRF_TOKEN:
+        token = self.headers.get("X-AGY-Token") or self.headers.get("X-GB-Token")
+        if token != CSRF_TOKEN:
             self._send_bytes(HTTPStatus.FORBIDDEN, "application/json", b'{"ok":false,"output":"Invalid CSRF token"}')
             return
 
@@ -859,7 +796,6 @@ class DashboardHandler(BaseHTTPRequestHandler):
             return
 
         if self.path == "/api/headroom":
-            global SYSTEM_PROFILE, EXPECTED_HEAP_MB
             t0 = time.monotonic()
             reset = bool(req.get("reset", False))
             if reset:
@@ -928,6 +864,9 @@ class DashboardHandler(BaseHTTPRequestHandler):
         try:
             proc = subprocess.run(cmd, capture_output=True, text=True, timeout=60, env=env, check=False)
             out = (proc.stdout or "") + (("\n" + proc.stderr) if proc.stderr else "")
+            if action == "apply-recommended" and proc.returncode == 0:
+                SYSTEM_PROFILE = probe_system(STATE_DIR)
+                EXPECTED_HEAP_MB = str(SYSTEM_PROFILE["effective"]["heap_cap_mb"])
             resp = {
                 "ok": proc.returncode == 0,
                 "exit_code": proc.returncode,

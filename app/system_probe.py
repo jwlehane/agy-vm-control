@@ -501,23 +501,54 @@ def apply_recommended_guardrails(
 
 
 if __name__ == "__main__":
+    import argparse
     import sys
 
     real_home = Path(os.environ.get("AGY_CONTROL_USER_HOME") or Path.home())
     repo_dir = Path(__file__).resolve().parent.parent
     xdg_state = Path(os.environ.get("XDG_STATE_HOME") or (real_home / ".local/state")) / "agy-vm-control"
-    legacy_state = real_home / ".local/state/gb-agy-control"
-    state_dir = Path(os.environ.get("AGY_CONTROL_STATE_DIR") or (legacy_state if legacy_state.is_dir() else xdg_state))
+    state_dir = Path(os.environ.get("AGY_CONTROL_STATE_DIR") or xdg_state)
 
-    if len(sys.argv) > 1 and sys.argv[1] == "--apply":
-        res = apply_recommended_guardrails(real_home, repo_dir, state_dir, restart_daemon=("--no-restart" not in sys.argv))
+    parser = argparse.ArgumentParser(description="AGY & VM hardware probe and headroom manager")
+    parser.add_argument("--apply", action="store_true", help="Apply effective guardrails and wall hook")
+    parser.add_argument("--no-restart", action="store_true", help="Skip restarting the headless daemon")
+    parser.add_argument("--env", action="store_true", help="Print shell KEY=VALUE exports for effective limits")
+    parser.add_argument("--set-headroom", action="store_true", help="Validate and apply custom memory headroom limits")
+    parser.add_argument("--reset-headroom", action="store_true", help="Reset custom headroom overrides to auto-recommended")
+    parser.add_argument("--heap", type=int, default=None, help="Custom Node V8 heap cap in MiB")
+    parser.add_argument("--high", type=int, default=None, help="Custom cgroup MemoryHigh in MiB")
+    parser.add_argument("--max", dest="max_mb", type=int, default=None, help="Custom cgroup MemoryMax in MiB")
+    args = parser.parse_args()
+
+    if args.reset_headroom:
+        res = apply_recommended_guardrails(
+            real_home, repo_dir, state_dir, restart_daemon=(not args.no_restart), reset_overrides=True
+        )
         print(res["output"])
-    elif len(sys.argv) > 1 and sys.argv[1] == "--env":
+        sys.exit(0 if res.get("ok") else 1)
+    elif args.set_headroom:
         p = probe_system(state_dir)
-        r = p["recommended"]
-        print(f"AGY_HEAP_CAP_MB={r['heap_cap_mb']}")
-        print(f"AGY_MEM_HIGH_MB={r['memory_high_mb']}")
-        print(f"AGY_MEM_MAX_MB={r['memory_max_mb']}")
-        print(f"AGY_TIER={r['tier']}")
+        eff = p["effective"]
+        overrides = {
+            "heap_cap_mb": args.heap if args.heap is not None else eff["heap_cap_mb"],
+            "memory_high_mb": args.high if args.high is not None else eff["memory_high_mb"],
+            "memory_max_mb": args.max_mb if args.max_mb is not None else eff["memory_max_mb"],
+        }
+        res = apply_recommended_guardrails(
+            real_home, repo_dir, state_dir, restart_daemon=(not args.no_restart), overrides=overrides
+        )
+        print(res["output"])
+        sys.exit(0 if res.get("ok") else 1)
+    elif args.apply:
+        res = apply_recommended_guardrails(real_home, repo_dir, state_dir, restart_daemon=(not args.no_restart))
+        print(res["output"])
+        sys.exit(0 if res.get("ok") else 1)
+    elif args.env:
+        p = probe_system(state_dir)
+        e = p["effective"]
+        print(f"AGY_HEAP_CAP_MB={e['heap_cap_mb']}")
+        print(f"AGY_MEM_HIGH_MB={e['memory_high_mb']}")
+        print(f"AGY_MEM_MAX_MB={e['memory_max_mb']}")
+        print(f"AGY_TIER={p['recommended']['tier']}")
     else:
         print(json.dumps(probe_system(state_dir), indent=2))

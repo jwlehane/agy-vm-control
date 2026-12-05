@@ -5,18 +5,16 @@
 # ChromeOS Crostini, WSL2, or native Linux desktops (0 MB guest Chrome overhead).
 set -euo pipefail
 
-PORT="${AGY_CONTROL_PORT:-${GB_CONTROL_PORT:-8765}}"
+PORT="${AGY_CONTROL_PORT:-8765}"
 URL="http://localhost:${PORT}"
 SCRIPT_PATH="$(readlink -f "${BASH_SOURCE[0]}" 2>/dev/null || echo "${BASH_SOURCE[0]}")"
 SCRIPT_DIR="$(cd "$(dirname "$SCRIPT_PATH")" && pwd)"
 SERVER_PY="${SCRIPT_DIR}/../app/server.py"
 
-if systemctl --user is-active --quiet gb-agy-dashboard.service 2>/dev/null || \
-   systemctl --user is-active --quiet agy-vm-dashboard.service 2>/dev/null; then
+if systemctl --user is-active --quiet agy-vm-dashboard.service 2>/dev/null; then
     :
 else
     systemctl --user start agy-vm-dashboard.service 2>/dev/null || \
-        systemctl --user start gb-agy-dashboard.service 2>/dev/null || \
         (nohup /usr/bin/python3 "$SERVER_PY" >/dev/null 2>&1 &)
     for _ in $(seq 1 15); do
         if /usr/bin/python3 -c "import socket, sys; s = socket.create_connection(('127.0.0.1', int(sys.argv[1])), 0.2); s.close()" "$PORT" 2>/dev/null; then

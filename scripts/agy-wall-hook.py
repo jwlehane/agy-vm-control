@@ -39,9 +39,8 @@ except Exception:
 
 def get_state_dir() -> Path:
     real_home = Path(os.environ.get("AGY_CONTROL_USER_HOME") or Path.home())
-    legacy = real_home / ".local/state/gb-agy-control"
     xdg = Path(os.environ.get("XDG_STATE_HOME") or (real_home / ".local/state")) / "agy-vm-control"
-    return Path(os.environ.get("AGY_CONTROL_STATE_DIR") or (legacy if legacy.is_dir() else xdg))
+    return Path(os.environ.get("AGY_CONTROL_STATE_DIR") or xdg)
 
 
 def evaluate_constraints(state_dir: Path) -> Dict[str, Any]:

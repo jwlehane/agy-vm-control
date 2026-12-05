@@ -28,7 +28,7 @@ fi
 
 mkdir -p "$HEADLESS_HOME/.gemini/config" "$HEADLESS_HOME/.gemini/extensions"
 
-for item in .ssh .gitconfig .config .local .jlc_role .bashrc .profile .bash_aliases projects Downloads logs; do
+for item in .ssh .gitconfig .config .local .bashrc .profile .bash_aliases projects Downloads logs; do
     if [[ -e "$REAL_HOME/$item" && ! -L "$HEADLESS_HOME/$item" ]]; then
         rm -rf "${HEADLESS_HOME:?}/$item"
         ln -s "$REAL_HOME/$item" "$HEADLESS_HOME/$item"
@@ -60,6 +60,9 @@ default_host = os.environ.get("AGY_REMOTE_NAME") or socket.gethostname().split("
 user_settings = {"cliRemoteControlHostname": default_host, "useAiCredits": True}
 plugins_out = {}
 
+keep_env = os.environ.get("AGY_HEADLESS_KEEP_PLUGINS", "conductor,google-antigravity-sdk,modern-web-guidance-plugin")
+keep_set = {x.strip() for x in keep_env.split(",") if x.strip()}
+
 if os.path.isfile(src_path):
     try:
         with open(src_path, "r", encoding="utf-8") as f:
@@ -69,12 +72,11 @@ if os.path.isfile(src_path):
         if isinstance(src.get("plugins"), dict):
             for name in src["plugins"]:
                 # Keep lightweight skill-only bundles; disable MCP-spawning plugins in headless mode
-                keep = name in ("conductor", "google-antigravity-sdk", "modern-web-guidance-plugin")
-                plugins_out[name] = {"enabled": keep}
+                plugins_out[name] = {"enabled": name in keep_set}
     except Exception:
         pass
 
-for heavy in ("chrome-devtools-mcp", "chrome-devtools-plugin", "cloud-run", "firebase", "gemini-cli-jules", "google-workspace", "nanobanana", "ralph", "swarm"):
+for heavy in ("chrome-devtools-mcp", "chrome-devtools-plugin"):
     plugins_out.setdefault(heavy, {"enabled": False})
 
 tmp_path = dst_path + ".tmp"

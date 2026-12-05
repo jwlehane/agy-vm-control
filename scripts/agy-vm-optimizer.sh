@@ -187,11 +187,20 @@ run_prune_agy() {
     OLD_COUNT="$(find "$CONV_DIR" -type f -mtime +14 | wc -l)"
     echo "Session transcripts older than 14 days: $OLD_COUNT"
     if [[ "${2:-}" == "--apply" ]]; then
+      if (( OLD_COUNT == 0 )); then
+        echo "No transcripts older than 14 days to archive."
+        return 0
+      fi
       TS="$(date +%Y%m%d-%H%M%S)"
       ARCHIVE_OUT="$HOME/agy-conversations-archive-$TS.tar.gz"
-      find "$CONV_DIR" -type f -mtime +14 -print0 | tar -czf "$ARCHIVE_OUT" --null -T - 2>/dev/null || true
-      find "$CONV_DIR" -type f -mtime +14 -delete
-      echo "Archived older transcripts to $ARCHIVE_OUT and pruned active folder."
+      if find "$CONV_DIR" -type f -mtime +14 -print0 | tar -czf "$ARCHIVE_OUT" --null -T - && [[ -s "$ARCHIVE_OUT" ]]; then
+        find "$CONV_DIR" -type f -mtime +14 -delete
+        echo "Archived $OLD_COUNT older transcript(s) to $ARCHIVE_OUT and pruned active folder."
+      else
+        rm -f "$ARCHIVE_OUT"
+        echo "Error: archive creation failed; refusing to delete transcripts." >&2
+        return 1
+      fi
     fi
   fi
 }
