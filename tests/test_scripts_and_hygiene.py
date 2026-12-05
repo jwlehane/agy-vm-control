@@ -89,9 +89,17 @@ class TestScriptsAndHygiene(unittest.TestCase):
             dropin = fake_home / ".config/systemd/user/antigravity-cli-daemon.service.d/10-agy-memory-safe.conf"
             dropin.write_text("[Service]\nMemoryMax=2048M\n", encoding="utf-8")
 
+            fake_bin = Path(tmp) / "bin"
+            fake_bin.mkdir(parents=True)
+            fake_systemctl = fake_bin / "systemctl"
+            fake_systemctl.write_text("#!/usr/bin/env bash\nexit 0\n", encoding="utf-8")
+            fake_systemctl.chmod(0o755)
+
             env = os.environ.copy()
             env["HOME"] = str(fake_home)
-            env["PATH"] = "/usr/bin:/bin"  # avoid touching real systemd
+            env["PATH"] = f"{fake_bin}:/usr/bin:/bin"
+            env.pop("XDG_RUNTIME_DIR", None)
+            env.pop("DBUS_SESSION_BUS_ADDRESS", None)
             res = subprocess.run(["bash", str(REPO_DIR / "uninstall.sh")], env=env, capture_output=True, text=True, check=False)
             self.assertEqual(res.returncode, 0, res.stderr)
 
