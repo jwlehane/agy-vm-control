@@ -1,0 +1,111 @@
+#!/usr/bin/env bash
+# scripts/agy-vm-clean — On-box & remote-AGY cleanup, status, and guardrail CLI.
+#
+# Designed to be run directly from any terminal or remote `agy` session:
+#   agy-vm-clean status       # Quick RAM, swap, disk, cgroup & recommendation summary
+#   agy-vm-clean reap         # Reap suspended Ctrl+Z agy, automation Chrome & orphan MCPs
+#   agy-vm-clean disk         # Safely clear ~/.npm/_cacache, ~/.npm/_npx, ~/.cache/pip
+#   agy-vm-clean restart-rc   # Cleanly restart antigravity-cli-daemon.service
+#   agy-vm-clean audit        # Full diagnostic report
+#   agy-vm-clean probe        # Show probed hardware specs & recommended limits
+#   agy-vm-clean apply        # Apply probed recommended limits + AGY wall hook
+#   agy-vm-clean wall-test    # Broadcast a test wall notice & preview AGY hook payload
+#
+# Provenance:
+# - Assistant Involvement: Created with Google Antigravity Assistant
+# - Timestamp: 2026-12-05T14:43:00Z
+# - Origin Host: jlc-googlebook
+# - Conversation ID: 13e35b56-9387-47aa-9667-0e5660418a18
+set -euo pipefail
+
+SCRIPT_PATH="$(readlink -f "${BASH_SOURCE[0]}")"
+REPO_DIR="$(cd "$(dirname "$SCRIPT_PATH")/.." && pwd)"
+OPT_SCRIPT="$REPO_DIR/scripts/agy-vm-optimizer.sh"
+PROBE_SCRIPT="$REPO_DIR/app/system_probe.py"
+HOOK_SCRIPT="$REPO_DIR/scripts/agy-wall-hook.py"
+DAEMON_UNIT="${AGY_DAEMON_UNIT:-antigravity-cli-daemon.service}"
+
+CMD="${1:-status}"
+shift || true
+
+case "$CMD" in
+  status)
+    echo "=== AGY VM Status ($(hostname)) ==="
+    free -h
+    echo ""
+    df -h / "$HOME" 2>/dev/null | awk '!seen[$0]++'
+    echo ""
+    python3 - "$PROBE_SCRIPT" << 'PYEOF'
+import json, os, subprocess, sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(sys.argv[1]).parent))
+from system_probe import probe_system, read_text
+
+p = probe_system()
+r = p["recommended"]
+uid = os.getuid()
+unit = os.environ.get("AGY_DAEMON_UNIT", "antigravity-cli-daemon.service")
+cg = Path(f"/sys/fs/cgroup/user.slice/user-{uid}.slice/user@{uid}.service/app.slice/{unit}")
+cur_b = int(read_text(cg / "memory.current", "0") or "0")
+high_raw = read_text(cg / "memory.high", "max")
+max_raw = read_text(cg / "memory.max", "max")
+high_s = f"{int(high_raw)//1048576}M" if high_raw.isdigit() else "unbounded"
+max_s = f"{int(max_raw)//1048576}M" if max_raw.isdigit() else "unbounded"
+
+print(f"Tier:        {r['tier_label']} ({p['ram_total_gib']} GiB RAM, {p['disk_total_gib']} GiB Disk)")
+print(f"Recommended: Heap={r['heap_cap_mb']}M | MemoryHigh={r['memory_high_mb']}M | MemoryMax={r['memory_max_mb']}M")
+print(f"Headless CG: {cur_b//1048576}M current | High={high_s} | Max={max_s}")
+PYEOF
+    echo ""
+    echo "Top 5 memory processes:"
+    ps -eo pid,stat,rss,pmem,comm --sort=-rss | head -n 6
+    ;;
+
+  reap)
+    exec /bin/bash "$OPT_SCRIPT" reap
+    ;;
+
+  disk)
+    exec /bin/bash "$OPT_SCRIPT" clean-disk
+    ;;
+
+  restart-rc)
+    echo "Restarting $DAEMON_UNIT..."
+    systemctl --user restart "$DAEMON_UNIT"
+    sleep 2
+    systemctl --user status "$DAEMON_UNIT" --no-pager -n 5 || true
+    ;;
+
+  audit)
+    exec /bin/bash "$OPT_SCRIPT" audit
+    ;;
+
+  prune-agy)
+    exec /bin/bash "$OPT_SCRIPT" prune-agy "$@"
+    ;;
+
+  probe)
+    exec /usr/bin/python3 "$PROBE_SCRIPT"
+    ;;
+
+  apply)
+    exec /usr/bin/python3 "$PROBE_SCRIPT" --apply "$@"
+    ;;
+
+  wall-test)
+    MSG="[AGY-VM-CONTROL WALL TEST on $(hostname)] System wall notifications are active. Run 'agy-vm-clean status' anytime."
+    if command -v wall >/dev/null 2>&1; then
+      printf "%s\n" "$MSG" | wall -n 2>/dev/null || printf "%s\n" "$MSG" | wall 2>/dev/null || true
+    fi
+    echo "$MSG"
+    echo ""
+    echo "AGY hook preview:"
+    /usr/bin/python3 "$HOOK_SCRIPT" --test
+    ;;
+
+  *)
+    echo "Usage: agy-vm-clean {status|reap|disk|restart-rc|audit|prune-agy [--apply]|probe|apply|wall-test}"
+    exit 1
+    ;;
+esac

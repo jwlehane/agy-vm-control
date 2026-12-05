@@ -36,6 +36,11 @@ Modern agentic CLI workflows don't run as a single small process. On an **8–9 
   * Press `?` or click **`? Help`** for an in-app guide to metrics, guardrails, CLI commands, and hotkeys.
   * Per-session CSRF-protected (`X-GB-Token`) + `Host`-validated runner for allowlisted maintenance scripts only (never arbitrary shell strings).
 
+### 3. First-Launch System Probe, AGY Wall Alerts & Remote Session Cleanup
+* **Adaptive Hardware Probe (`app/system_probe.py`):** Automatically probes RAM, swap, root disk (`/`), and vCPU count on install / first launch, selects the appropriate sizing tier (e.g., `2–3 GiB Ultra-Lean VM` vs `8–12 GiB Standard VM`), and computes safe `NODE_OPTIONS`, `MemoryHigh`, `MemoryMax`, and alert thresholds — all viewable and 1-click applicable from the UI (`⚡ Apply Recommended`).
+* **Wall-Style Alerts Inside AGY Sessions (`scripts/agy-wall-hook.py`):** Installs a lightweight (`<15ms`, fail-open) `SessionStart` + `PreInvocation` hook in `~/.gemini/config/hooks.json` (and symlinks it into headless `agy remote-control` sessions). When RAM, swap, PSI, cgroup, or root disk approaches limits, it injects an inline **SYSTEM WALL ALERT** banner directly into the active AGY session (including remote-control web/mobile sessions) alongside local `wall` broadcasts.
+* **In-Session Cleanup CLI (`agy-vm-clean`):** Run `agy-vm-clean status`, `agy-vm-clean reap`, `agy-vm-clean disk` (clears `~/.npm/_npx`, `~/.npm/_cacache`, `~/.cache/pip`), `agy-vm-clean restart-rc`, `agy-vm-clean probe`, `agy-vm-clean apply`, or `agy-vm-clean wall-test` from any local or remote `agy` session.
+
 ---
 
 ## Quickstart (Portable Install on Any Linux VM)
@@ -95,4 +100,4 @@ All paths and thresholds auto-detect the current user, UID, and host capabilitie
 
 ---
 
-<sub>Provenance: Authored with Google Antigravity Assistant • Origin host: `jlc-googlebook` • Timestamp: `2026-12-02T03:10:00Z` • Conversation ID: `678e3208-1fda-4046-b959-7e63daab5374`</sub>
+<sub>Provenance: Authored & updated with Google Antigravity Assistant • Origin host: `jlc-googlebook` • Timestamp: `2026-12-05T14:46:00Z` • Conversation ID: `13e35b56-9387-47aa-9667-0e5660418a18`</sub>

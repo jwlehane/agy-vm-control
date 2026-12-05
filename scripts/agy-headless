@@ -10,6 +10,11 @@ set -euo pipefail
 
 REAL_HOME="${AGY_CONTROL_USER_HOME:-$HOME}"
 HEADLESS_HOME="${AGY_HEADLESS_HOME:-$REAL_HOME/.local/share/agy-headless-home}"
+SCRIPT_PATH="$(readlink -f "${BASH_SOURCE[0]}")"
+REPO_DIR="$(cd "$(dirname "$SCRIPT_PATH")/.." && pwd)"
+if [[ -z "${AGY_HEAP_CAP_MB:-}" && -f "$REPO_DIR/app/system_probe.py" ]]; then
+    eval "$(/usr/bin/python3 "$REPO_DIR/app/system_probe.py" --env 2>/dev/null || true)"
+fi
 HEAP_MB="${AGY_HEAP_CAP_MB:-3072}"
 AGY_BIN="$(command -v agy || echo "$REAL_HOME/.local/bin/agy")"
 
@@ -37,7 +42,7 @@ for gitem in GEMINI.md antigravity-cli; do
     fi
 done
 
-for citem in plugins projects; do
+for citem in plugins projects hooks.json; do
     if [[ -e "$REAL_HOME/.gemini/config/$citem" && ! -L "$HEADLESS_HOME/.gemini/config/$citem" ]]; then
         rm -rf "${HEADLESS_HOME:?}/.gemini/config/$citem"
         ln -s "$REAL_HOME/.gemini/config/$citem" "$HEADLESS_HOME/.gemini/config/$citem"

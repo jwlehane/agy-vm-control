@@ -955,6 +955,27 @@
       </article>
     </section>
 
+    <section class="card below-fold" id="profile-card" aria-label="Probed System Profile and Recommendations">
+      <div class="card-header">
+        <h2>System Probe &amp; Recommended Guardrails</h2>
+        <div class="header-controls">
+          <span class="pill" id="profile-tier-pill" data-tone="ok"><span class="dot"></span><span id="profile-tier-text">Probing...</span></span>
+          <button type="button" class="btn btn-inline btn-primary" data-action="apply-recommended" id="btn-apply-rec">
+            <span>⚡ Apply Recommended</span>
+          </button>
+        </div>
+      </div>
+      <div class="gauge-stats" style="grid-template-columns: repeat(auto-fit, minmax(min(100%, 190px), 1fr)); gap: 0.45rem 1.2rem;">
+        <div class="stat-line"><span>Detected RAM / CPU</span><code id="prof-hw">--</code></div>
+        <div class="stat-line"><span>Root Disk (/)</span><code id="prof-disk">--</code></div>
+        <div class="stat-line"><span>Rec. V8 Heap Cap</span><code id="prof-heap">--</code></div>
+        <div class="stat-line"><span>Rec. Cgroup High/Max</span><code id="prof-cg">--</code></div>
+        <div class="stat-line"><span>AGY Wall Hook</span><code id="prof-wall">--</code></div>
+        <div class="stat-line"><span>Remote CLI</span><code>agy-vm-clean</code></div>
+      </div>
+      <div id="prof-notes" style="font-size:0.78rem;color:var(--muted);"></div>
+    </section>
+
     <section class="main-grid below-fold">
       <article class="card" id="issues-card">
         <div class="card-header">
@@ -981,9 +1002,17 @@
             <span>🧹 Reap Orphans &amp; Chrome Hogs</span>
             <small>Kill stopped T-state &amp; leaked MCPs</small>
           </button>
+          <button type="button" class="btn" data-action="clean-disk">
+            <span>💾 Clean Disk Caches</span>
+            <small>Clear ~/.npm/_npx, _cacache &amp; pip</small>
+          </button>
           <button type="button" class="btn" data-action="restart-rc">
             <span>🔄 Restart Headless Daemon</span>
             <small>systemctl --user restart daemon</small>
+          </button>
+          <button type="button" class="btn" data-action="wall-test">
+            <span>📣 Test Wall Alert</span>
+            <small>Verify terminal wall &amp; AGY hook</small>
           </button>
           <button type="button" class="btn" data-action="board-check" id="btn-board-check">
             <span>📋 Live Kanban Status</span>
@@ -1037,7 +1066,7 @@
     </article>
 
     <footer class="provenance below-fold">
-      Provenance: Google Antigravity Assistant • Origin: jlc-googlebook • Updated: 2026-12-02T03:10:00Z • Conversation: 678e3208-1fda-4046-b959-7e63daab5374
+      Provenance: Google Antigravity Assistant • Origin: jlc-googlebook • Updated: 2026-12-05T14:45:00Z • Conversation: 13e35b56-9387-47aa-9667-0e5660418a18
     </footer>
   </div>
 
@@ -1095,11 +1124,11 @@
         </section>
 
         <section class="help-section">
-          <h4>5. Terminal Commands &amp; Keyboard Shortcuts</h4>
+          <h4>5. Remote AGY Wall Alerts &amp; Terminal Commands</h4>
           <ul>
-            <li><code>gb-control</code> (or alias <code>agy-ui</code>): Open this dashboard in the host browser (0 MB VM Chrome overhead).</li>
-            <li><code>agy-lean</code> / <code>agy</code>: Heap-capped interactive CLI; <code>agy-reap</code>: Reap stopped/orphaned hogs; <code>agy-mem</code>: Quick CLI RAM snapshot.</li>
-            <li><code>AGY_ENABLE_CHROME_MCP=1 agy-headless ...</code>: Explicitly opt in to browser MCPs for a headless run when needed.</li>
+            <li><strong>Inline AGY Wall Alerts:</strong> Installed in <code>~/.gemini/config/hooks.json</code> (<code>SessionStart</code> + <code>PreInvocation</code>) and symlinked into headless remote-control sessions. Warns automatically when RAM, Swap, Cgroup, or Disk approaches limits.</li>
+            <li><code>agy-vm-clean status | reap | disk | restart-rc | probe | apply | wall-test</code>: Run directly from any local or remote AGY session.</li>
+            <li><code>agy-control</code> (or alias <code>agy-ui</code>): Open this dashboard in the host browser (0 MB VM Chrome overhead).</li>
             <li><strong>Hotkeys:</strong> <kbd>?</kbd> Help Menu • <kbd>r</kbd> Refresh Now • <kbd>s</kbd> Toggle 3-Widget Strip Mode • <kbd>Esc</kbd> Close Dialog.</li>
           </ul>
         </section>
@@ -1308,6 +1337,26 @@
         } else {
           document.getElementById('slot4-label').textContent = 'RC Service';
           document.getElementById('slot4-value').textContent = d.cgroup.service_active ? 'active' : 'stopped';
+        }
+
+        // Probed System Profile & Recommendations
+        if (d.system_profile && d.system_profile.recommended) {
+          const prof = d.system_profile;
+          const rec = prof.recommended;
+          const tierPill = document.getElementById('profile-tier-pill');
+          tierPill.dataset.tone = rec.tier === 'constrained' ? 'warn' : 'ok';
+          document.getElementById('profile-tier-text').textContent = rec.tier_label;
+          document.getElementById('prof-hw').textContent = `${prof.ram_total_gib} GiB • ${prof.cpu_count} vCPU`;
+          if (d.disk) {
+            document.getElementById('prof-disk').textContent = `${d.disk.used_pct}% (${d.disk.avail_gib}G free)`;
+          }
+          document.getElementById('prof-heap').textContent = `${rec.heap_cap_mb} MiB`;
+          document.getElementById('prof-cg').textContent = `${rec.memory_high_mb}M / ${rec.memory_max_mb}M`;
+          document.getElementById('prof-wall').textContent = d.wall_hook_installed ? 'Active (hooks.json)' : 'Not Installed';
+          const notesEl = document.getElementById('prof-notes');
+          if (Array.isArray(rec.notes) && rec.notes.length) {
+            notesEl.textContent = rec.notes.join(' • ');
+          }
         }
 
         renderIssuesAndTopBadge(d);

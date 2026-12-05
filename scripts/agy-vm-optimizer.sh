@@ -5,6 +5,7 @@
 # Usage:
 #   bash scripts/agy-vm-optimizer.sh audit            # Safe read-only diagnostic report
 #   bash scripts/agy-vm-optimizer.sh reap             # Reap suspended Ctrl+Z agy & leaked MCPs
+#   bash scripts/agy-vm-optimizer.sh clean-disk       # Safely clear npm/npx/pip caches
 #   bash scripts/agy-vm-optimizer.sh prune-agy        # Check/archive >14d transcripts
 #   bash scripts/agy-vm-optimizer.sh optimize         # Configure swapfile, sysctl & shell heap cap
 set -euo pipefail
@@ -98,6 +99,25 @@ run_reap() {
   free -h
 }
 
+run_clean_disk() {
+  banner "CLEANING REGENERABLE CACHES (NPM / NPX / PIP)"
+  echo "Disk before cleanup:"
+  df -h / "$HOME" 2>/dev/null | awk '!seen[$0]++'
+  echo ""
+
+  for target in "$HOME/.npm/_cacache" "$HOME/.npm/_npx" "$HOME/.npm/_logs" "$HOME/.cache/pip"; do
+    if [[ -e "$target" ]]; then
+      sz="$(du -sh "$target" 2>/dev/null | cut -f1 || echo '?')"
+      echo "Removing $target ($sz)..."
+      rm -rf "$target"
+    fi
+  done
+
+  echo ""
+  echo "Disk after cleanup:"
+  df -h / "$HOME" 2>/dev/null | awk '!seen[$0]++'
+}
+
 run_prune_agy() {
   banner "ANTIGRAVITY EXTENSION & TRANSCRIPT FOOTPRINT"
   if [[ -d "$HOME/.gemini/extensions" ]]; then
@@ -151,12 +171,13 @@ EOF
 }
 
 case "$CMD" in
-  audit)     run_audit ;;
-  reap)      run_reap ;;
-  prune-agy) run_prune_agy "$@" ;;
-  optimize)  run_optimize ;;
+  audit)      run_audit ;;
+  reap)       run_reap ;;
+  clean-disk) run_clean_disk ;;
+  prune-agy)  run_prune_agy "$@" ;;
+  optimize)   run_optimize ;;
   *)
-    echo "Usage: bash $0 {audit|reap|prune-agy [--apply]|optimize}"
+    echo "Usage: bash $0 {audit|reap|clean-disk|prune-agy [--apply]|optimize}"
     exit 1
     ;;
 esac

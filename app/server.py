@@ -21,6 +21,7 @@ import secrets
 import shutil
 import socket
 import subprocess
+import sys
 import threading
 import time
 from datetime import datetime, timezone
@@ -31,6 +32,10 @@ from typing import Any, Dict, List
 
 APP_DIR = Path(__file__).resolve().parent
 REPO_DIR = APP_DIR.parent
+if str(APP_DIR) not in sys.path:
+    sys.path.insert(0, str(APP_DIR))
+
+from system_probe import collect_disk_usage, probe_system  # noqa: E402
 REAL_HOME = Path(os.environ.get("AGY_CONTROL_USER_HOME") or Path.home())
 UID = os.getuid()
 
@@ -43,10 +48,12 @@ LEDGER_PATH = STATE_DIR / "issues_ledger.json"
 HOST = os.environ.get("GB_CONTROL_HOST", os.environ.get("AGY_CONTROL_HOST", "127.0.0.1"))
 PORT = int(os.environ.get("GB_CONTROL_PORT", os.environ.get("AGY_CONTROL_PORT", "8765")))
 DAEMON_UNIT = os.environ.get("AGY_DAEMON_UNIT", "antigravity-cli-daemon.service")
-EXPECTED_HEAP_MB = os.environ.get("AGY_HEAP_CAP_MB", "3072")
+SYSTEM_PROFILE: Dict[str, Any] = probe_system(STATE_DIR)
+EXPECTED_HEAP_MB = os.environ.get("AGY_HEAP_CAP_MB") or str(SYSTEM_PROFILE["recommended"]["heap_cap_mb"])
 CSRF_TOKEN = secrets.token_hex(24)
 MAX_RESOLVED_HISTORY = 25
 LEDGER_LOCK = threading.Lock()
+WALL_WATCHDOG_INTERVAL_S = int(os.environ.get("AGY_WALL_INTERVAL_S", "20"))
 
 CGROUP_DIR = Path(
     f"/sys/fs/cgroup/user.slice/user-{UID}.slice/user@{UID}.service/app.slice/{DAEMON_UNIT}"
@@ -76,9 +83,14 @@ def detect_capabilities() -> Dict[str, bool]:
 
 def build_allowed_actions() -> Dict[str, List[str]]:
     opt_script = str(resolve_optimizer_script())
+    probe_script = str(APP_DIR / "system_probe.py")
+    clean_cli = str(REPO_DIR / "scripts/agy-vm-clean")
     agy_bin = shutil.which("agy") or str(REAL_HOME / ".local/bin/agy")
     actions: Dict[str, List[str]] = {
         "reap": ["/bin/bash", opt_script, "reap"],
+        "clean-disk": ["/bin/bash", opt_script, "clean-disk"],
+        "apply-recommended": ["/usr/bin/python3", probe_script, "--apply"],
+        "wall-test": ["/bin/bash", clean_cli, "wall-test"],
         "audit": ["/bin/bash", opt_script, "audit"],
         "prune-check": ["/bin/bash", opt_script, "prune-agy"],
         "restart-rc": [
@@ -338,18 +350,113 @@ def collect_cgroup_and_processes() -> Dict[str, Any]:
     }
 
 
+def is_wall_hook_installed() -> bool:
+    hooks_path = REAL_HOME / ".gemini/config/hooks.json"
+    if not hooks_path.is_file():
+        return False
+    try:
+        data = json.loads(hooks_path.read_text(encoding="utf-8"))
+        entry = data.get("agy-vm-control-wall")
+        return isinstance(entry, dict) and entry.get("enabled", True) is not False
+    except Exception:
+        return False
+
+
+def broadcast_terminal_wall(message: str) -> None:
+    """Send a wall-style notice to local/SSH terminals without blocking."""
+    try:
+        if shutil.which("wall"):
+            subprocess.run(
+                ["wall", "-n"],
+                input=message + "\n",
+                text=True,
+                capture_output=True,
+                timeout=3,
+                check=False,
+            )
+    except Exception:
+        pass
+
+
+def start_wall_watchdog() -> None:
+    """Background monitor that broadcasts terminal wall alerts when thresholds are crossed."""
+    state: Dict[str, Any] = {"last_sev": "ok", "last_ts": 0.0}
+
+    def _loop() -> None:
+        while True:
+            time.sleep(max(10, WALL_WATCHDOG_INTERVAL_S))
+            try:
+                ms = collect_mem_and_swap()
+                disk = collect_disk_usage("/")
+                rec = SYSTEM_PROFILE["recommended"]
+                psi_val = float(ms["ram"]["psi_some_avg10"] or 0.0)
+                alerts: List[str] = []
+                sev = "ok"
+
+                if ms["ram"]["used_pct"] >= rec["danger_ram_pct"] or psi_val >= 15.0:
+                    sev = "danger"
+                    alerts.append(f"RAM {ms['ram']['used_pct']}% ({ms['ram']['avail_gib']} GiB free)")
+                elif ms["ram"]["used_pct"] >= rec["warn_ram_pct"] or psi_val >= 5.0:
+                    sev = "warn"
+                    alerts.append(f"RAM {ms['ram']['used_pct']}% ({ms['ram']['avail_gib']} GiB free)")
+
+                if disk["used_pct"] >= rec["danger_disk_pct"]:
+                    sev = "danger"
+                    alerts.append(f"Disk / {disk['used_pct']}% ({disk['avail_gib']} GiB free)")
+                elif disk["used_pct"] >= rec["warn_disk_pct"]:
+                    if sev == "ok":
+                        sev = "warn"
+                    alerts.append(f"Disk / {disk['used_pct']}% ({disk['avail_gib']} GiB free)")
+
+                now = time.time()
+                cooldown = 90 if sev == "danger" else 300
+                should_send = (
+                    sev != "ok"
+                    and (
+                        state["last_sev"] == "ok"
+                        or (sev == "danger" and state["last_sev"] != "danger")
+                        or (now - state["last_ts"] >= cooldown)
+                    )
+                )
+                if should_send:
+                    host = socket.gethostname()
+                    msg = (
+                        f"[AGY-VM-CONTROL {sev.upper()} on {host}] "
+                        + " | ".join(alerts)
+                        + " — Run: agy-vm-clean reap | agy-vm-clean disk | agy-vm-clean status"
+                    )
+                    broadcast_terminal_wall(msg)
+                    state["last_ts"] = now
+                state["last_sev"] = sev
+            except Exception:
+                pass
+
+    t = threading.Thread(target=_loop, name="wall-watchdog", daemon=True)
+    t.start()
+
+
 def sync_issues_and_guardrails(
     ms: Dict[str, Any],
+    disk: Dict[str, Any],
+    profile: Dict[str, Any],
     cp: Dict[str, Any],
     active_rc: bool,
     dup_units: List[str],
     bashrc_clean: bool,
     heap_alias_ok: bool,
+    wall_hook_ok: bool,
     has_kanban: bool,
     poll_age_s: int,
 ) -> Dict[str, Any]:
     """Evaluate live machine issues, reconcile open->resolved transitions, and persist ledger."""
     active_detectors: Dict[str, Dict[str, Any]] = {}
+    rec = profile["recommended"]
+    warn_ram = float(rec.get("warn_ram_pct", 80.0))
+    danger_ram = float(rec.get("danger_ram_pct", 90.0))
+    warn_disk = float(rec.get("warn_disk_pct", 85.0))
+    danger_disk = float(rec.get("danger_disk_pct", 92.0))
+    swap_low_gib = float(rec.get("swap_low_gib", 4.0))
+    rec_heap_mb = int(rec.get("heap_cap_mb", 3072))
 
     if cp["suspended_agy"]:
         pids = ",".join(sorted(x["pid"] for x in cp["suspended_agy"]))
@@ -379,15 +486,36 @@ def sync_issues_and_guardrails(
         }
 
     psi_val = float(ms["ram"]["psi_some_avg10"] or 0.0)
-    if ms["ram"]["used_pct"] >= 85.0 or psi_val >= 5.0:
-        sev = "danger" if (ms["ram"]["used_pct"] >= 91.0 or psi_val >= 15.0) else "warn"
+    if ms["ram"]["used_pct"] >= warn_ram or psi_val >= 5.0:
+        sev = "danger" if (ms["ram"]["used_pct"] >= danger_ram or psi_val >= 15.0) else "warn"
         active_detectors["live:ram_pressure"] = {
             "severity": sev,
             "title": f"Elevated VM RAM pressure ({ms['ram']['used_pct']}% used, {ms['ram']['avail_gib']} GiB free)",
-            "detail": f"Used {ms['ram']['used_gib']}/{ms['ram']['total_gib']} GiB, PSI avg10={psi_val:.2f}%.",
+            "detail": f"Used {ms['ram']['used_gib']}/{ms['ram']['total_gib']} GiB, PSI avg10={psi_val:.2f}% (warn>={warn_ram:.0f}%).",
             "fix_action": "reap",
             "fix_label": "🧹 Reap RAM Hogs",
             "auto_resolution": "VM RAM pressure returned to safe operating headroom.",
+        }
+
+    if disk["used_pct"] >= warn_disk:
+        sev = "danger" if disk["used_pct"] >= danger_disk else "warn"
+        active_detectors["live:disk_pressure"] = {
+            "severity": sev,
+            "title": f"Root disk (/) running low ({disk['used_pct']}% used, {disk['avail_gib']} GiB free)",
+            "detail": f"Used {disk['used_gib']}/{disk['total_gib']} GiB on /. Full disks break terminal launch & AGY state writes.",
+            "fix_action": "clean-disk",
+            "fix_label": "🧹 Clean Disk Caches",
+            "auto_resolution": f"Root disk pressure cleared ({disk['avail_gib']} GiB free).",
+        }
+
+    if not wall_hook_ok:
+        active_detectors["live:wall_hook_missing"] = {
+            "severity": "warn",
+            "title": "AGY session wall-notification hook not installed",
+            "detail": "Install ~/.gemini/config/hooks.json hook to get inline resource warnings inside local & remote AGY sessions.",
+            "fix_action": "apply-recommended",
+            "fix_label": "⚡ Apply Guardrails & Hook",
+            "auto_resolution": "AGY wall-notification hook installed and active.",
         }
 
     if not active_rc or cp["cgroup"]["headless_agy_count"] != 1:
@@ -404,9 +532,9 @@ def sync_issues_and_guardrails(
         active_detectors["live:cgroup_caps"] = {
             "severity": "danger",
             "title": "Cgroup v2 MemoryHigh/MemoryMax guardrails missing on headless service",
-            "detail": f"high={cp['cgroup']['high_gib']}, max={cp['cgroup']['max_gib']} (expected bounded cgroup v2 limits).",
-            "fix_action": "restart-rc",
-            "fix_label": "🔄 Re-apply Service Caps",
+            "detail": f"high={cp['cgroup']['high_gib']}, max={cp['cgroup']['max_gib']} (recommended {rec['memory_high_mb']}M / {rec['memory_max_mb']}M).",
+            "fix_action": "apply-recommended",
+            "fix_label": "⚡ Apply Recommended Caps",
             "auto_resolution": "Cgroup v2 MemoryHigh and MemoryMax verified active.",
         }
 
@@ -420,11 +548,11 @@ def sync_issues_and_guardrails(
             "auto_resolution": "Headless service restarted cleanly with 0 MCP/Chrome child processes.",
         }
 
-    if ms["swap"]["total_gib"] < 4.0:
+    if ms["swap"]["total_gib"] < swap_low_gib:
         active_detectors["live:swap_low"] = {
             "severity": "danger" if ms["swap"]["total_gib"] == 0 else "warn",
             "title": f"Low anti-OOM swap buffer ({ms['swap']['total_gib']} GiB total)",
-            "detail": "Recommend >= 8–12 GB swapfile on constrained 8 GB VMs to absorb Node/MCP bursts.",
+            "detail": f"Recommend >= {rec['swap_target_gb']} GB swap on this {profile['ram_total_gib']} GiB VM to absorb Node/MCP bursts.",
             "fix_action": "audit",
             "fix_label": "🩺 Run Diagnostic Audit",
             "auto_resolution": f"Swap buffer expanded ({ms['swap']['total_gib']} GiB active).",
@@ -529,8 +657,10 @@ def sync_issues_and_guardrails(
         {"name": "Single Headless Service", "ok": active_rc and cp["cgroup"]["headless_agy_count"] == 1},
         {"name": "Cgroup Memory Caps", "ok": cp["cgroup"]["caps_enforced"]},
         {"name": "Zero Headless Chrome/MCPs", "ok": cp["cgroup"]["headless_mcp_count"] == 0},
-        {"name": f"V8 {EXPECTED_HEAP_MB}M Heap Cap", "ok": heap_alias_ok and not cp["uncapped_agy"]},
-        {"name": "Swap Anti-OOM Buffer", "ok": ms["swap"]["total_gib"] >= 4.0},
+        {"name": f"V8 {rec_heap_mb}M Heap Cap", "ok": heap_alias_ok and not cp["uncapped_agy"]},
+        {"name": "Swap Anti-OOM Buffer", "ok": ms["swap"]["total_gib"] >= swap_low_gib},
+        {"name": "Root Disk Headroom", "ok": disk["used_pct"] < warn_disk},
+        {"name": "AGY Wall Alert Hook", "ok": wall_hook_ok},
         {"name": "No Duplicate Hooks", "ok": not dup_units and bashrc_clean},
     ]
 
@@ -575,8 +705,11 @@ def dismiss_issues(issue_id: str | None = None, all_resolved: bool = False) -> D
 
 def collect_status() -> Dict[str, Any]:
     ms = collect_mem_and_swap()
+    disk = collect_disk_usage("/")
     cp = collect_cgroup_and_processes()
     caps = detect_capabilities()
+    profile = probe_system(STATE_DIR)
+    wall_hook_ok = is_wall_hook_installed()
 
     active_rc = (
         subprocess.run(
@@ -622,11 +755,14 @@ def collect_status() -> Dict[str, Any]:
 
     issue_bundle = sync_issues_and_guardrails(
         ms=ms,
+        disk=disk,
+        profile=profile,
         cp=cp,
         active_rc=active_rc,
         dup_units=dup_units,
         bashrc_clean=bashrc_clean,
         heap_alias_ok=heap_alias_ok,
+        wall_hook_ok=wall_hook_ok,
         has_kanban=caps["kanban"],
         poll_age_s=poll_age_s,
     )
@@ -639,6 +775,9 @@ def collect_status() -> Dict[str, Any]:
         "capabilities": caps,
         "ram": ms["ram"],
         "swap": ms["swap"],
+        "disk": disk,
+        "system_profile": profile,
+        "wall_hook_installed": wall_hook_ok,
         "cgroup": {**cp["cgroup"], "service_active": active_rc},
         "kanban": {"enabled": caps["kanban"], "ready_count": kanban_ready, "poll_age_s": poll_age_s},
         "issues": issue_bundle["issues"],
@@ -752,9 +891,16 @@ class DashboardHandler(BaseHTTPRequestHandler):
 
 
 def main() -> None:
+    start_wall_watchdog()
     ThreadingHTTPServer.allow_reuse_address = True
     srv = ThreadingHTTPServer((HOST, PORT), DashboardHandler)
-    print(f"AGY VM Control listening on http://{HOST}:{PORT}", flush=True)
+    rec = SYSTEM_PROFILE["recommended"]
+    print(
+        f"AGY VM Control listening on http://{HOST}:{PORT} "
+        f"(probed {SYSTEM_PROFILE['ram_total_gib']}G RAM, tier={rec['tier']}, "
+        f"rec heap={rec['heap_cap_mb']}M, cg={rec['memory_high_mb']}M/{rec['memory_max_mb']}M)",
+        flush=True,
+    )
     srv.serve_forever()
 
 
