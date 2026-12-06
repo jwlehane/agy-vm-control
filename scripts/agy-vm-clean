@@ -3,7 +3,8 @@
 #
 # Designed to be run directly from any terminal or remote `agy` session:
 #   agy-vm-clean status       # Quick RAM, swap, disk, cgroup & recommendation summary
-#   agy-vm-clean reap         # Reap suspended Ctrl+Z agy, automation Chrome & orphan MCPs
+#   agy-vm-clean reap         # Reap suspended Ctrl+Z agy, stale sidecars, automation Chrome & orphan MCPs
+#   agy-vm-clean reap-sidecars # Reap only stale Antigravity GUI sidecars (dead LS port)
 #   agy-vm-clean disk         # Safely clear npm/npx/pip/nvm caches & stale agy.*.old
 #   agy-vm-clean deep-clean   # Aggressive safe clean (disk + old logs + apt + journal + advice)
 #   agy-vm-clean restart-rc   # Cleanly restart antigravity-cli-daemon.service
@@ -73,6 +74,10 @@ PYEOF
 
   reap)
     exec /bin/bash "$OPT_SCRIPT" reap
+    ;;
+
+  reap-sidecars)
+    exec /bin/bash "$OPT_SCRIPT" reap-sidecars
     ;;
 
   disk)
@@ -149,7 +154,7 @@ PYEOF
     ;;
 
   *)
-    echo "Usage: agy-vm-clean {status|reap|disk|deep-clean|restart-rc|audit|prune-agy [--apply]|probe|headroom [--show|--heap N --high N --max N|--reset]|apply|wall-test}"
+    echo "Usage: agy-vm-clean {status|reap|reap-sidecars|disk|deep-clean|restart-rc|audit|prune-agy [--apply]|probe|headroom [--show|--heap N --high N --max N|--reset]|apply|wall-test}"
     exit 1
     ;;
 esac

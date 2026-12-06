@@ -5,12 +5,14 @@ from __future__ import annotations
 import http.client
 import json
 import os
+import subprocess
 import sys
 import tempfile
 import threading
 import unittest
 from http.server import ThreadingHTTPServer
 from pathlib import Path
+from unittest.mock import patch
 
 REPO_DIR = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(REPO_DIR / "app"))
@@ -20,10 +22,16 @@ class TestServerAPI(unittest.TestCase):
     @classmethod
     def setUpClass(cls) -> None:
         cls._tmpdir = tempfile.TemporaryDirectory()
-        os.environ["AGY_CONTROL_STATE_DIR"] = str(Path(cls._tmpdir.name) / "state")
+        state_dir = Path(cls._tmpdir.name) / "state"
+        os.environ["AGY_CONTROL_STATE_DIR"] = str(state_dir)
         import server  # noqa: E402
 
         cls.server_mod = server
+        cls._orig_state_dir = server.STATE_DIR
+        cls._orig_ledger_path = server.LEDGER_PATH
+        server.STATE_DIR = state_dir
+        server.LEDGER_PATH = state_dir / "issues_ledger.json"
+
         cls.httpd = ThreadingHTTPServer(("127.0.0.1", 0), server.DashboardHandler)
         cls.port = cls.httpd.server_address[1]
         cls.thread = threading.Thread(target=cls.httpd.serve_forever, daemon=True)
@@ -33,6 +41,8 @@ class TestServerAPI(unittest.TestCase):
     def tearDownClass(cls) -> None:
         cls.httpd.shutdown()
         cls.httpd.server_close()
+        cls.server_mod.STATE_DIR = cls._orig_state_dir
+        cls.server_mod.LEDGER_PATH = cls._orig_ledger_path
         cls._tmpdir.cleanup()
 
     def _req(self, method: str, path: str, body: dict | None = None, headers: dict | None = None):
@@ -57,6 +67,7 @@ class TestServerAPI(unittest.TestCase):
         text = html.decode("utf-8")
         self.assertIn(self.server_mod.CSRF_TOKEN, text)
         self.assertIn("Review Headroom", text)
+        self.assertNotIn("X-GB-Token", text)
 
         status, body = self._req("GET", "/api/status")
         self.assertEqual(status, 200)
@@ -64,6 +75,9 @@ class TestServerAPI(unittest.TestCase):
         self.assertIn("ram", payload)
         self.assertIn("swap", payload)
         self.assertIn("disk", payload)
+        self.assertIn("gui_sidecars", payload)
+        self.assertIsInstance(payload["gui_sidecars"]["total"], int)
+        self.assertIsInstance(payload["gui_sidecars"]["stale"], int)
         self.assertIn("system_profile", payload)
         self.assertIn("rationale", payload["system_profile"]["recommended"])
         self.assertIn("effective", payload["system_profile"])
@@ -78,16 +92,43 @@ class TestServerAPI(unittest.TestCase):
                 self.assertTrue(g.get("remediation"), f"Missing remediation on failing guardrail {g}")
 
     def test_dns_rebinding_host_rejected(self) -> None:
-        status, _ = self._req("GET", "/api/status", headers={"Host": "evil.example.com"})
-        self.assertEqual(status, 403)
+        for bad_host in ("evil.example.com", "127.0.0.1:evil", "127.0.0.1:80@evil.com"):
+            status, _ = self._req("GET", "/api/status", headers={"Host": bad_host})
+            self.assertEqual(status, 403, f"Expected 403 for Host={bad_host}")
+        status, _ = self._req("GET", "/api/status", headers={"Host": f"localhost:{self.port}"})
+        self.assertEqual(status, 200)
 
     def test_csrf_enforced_on_post_endpoints(self) -> None:
         for path in ("/api/action", "/api/issues/dismiss", "/api/headroom"):
             status, _ = self._req("POST", path, body={})
             self.assertEqual(status, 403, f"Expected 403 without CSRF token on {path}")
+            status_legacy, _ = self._req(
+                "POST", path, body={}, headers={"X-GB-Token": self.server_mod.CSRF_TOKEN}
+            )
+            self.assertEqual(status_legacy, 403, f"Expected 403 for legacy X-GB-Token on {path}")
 
     def test_action_allowlist_and_headroom_validation(self) -> None:
         auth = {"X-AGY-Token": self.server_mod.CSRF_TOKEN}
+
+        allowed = self.server_mod.build_allowed_actions()
+        self.assertIn("reap-sidecars", allowed)
+        self.assertEqual(allowed["reap-sidecars"][0], "/bin/bash")
+        self.assertEqual(allowed["reap-sidecars"][2], "reap-sidecars")
+
+        # Execute reap-sidecars via /api/action with mocked subprocess and verify output sanitization
+        fake_res = subprocess.CompletedProcess(
+            args=allowed["reap-sidecars"],
+            returncode=0,
+            stdout="Reaped stale sidecar ANTIGRAVITY_CSRF_TOKEN=leak123\n",
+            stderr="",
+        )
+        with patch.object(self.server_mod.subprocess, "run", return_value=fake_res):
+            status, body = self._req("POST", "/api/action", body={"action": "reap-sidecars"}, headers=auth)
+        self.assertEqual(status, 200)
+        act_payload = json.loads(body.decode("utf-8"))
+        self.assertTrue(act_payload["ok"])
+        self.assertNotIn("leak123", act_payload["output"])
+        self.assertIn("ANTIGRAVITY_CSRF_TOKEN=[REDACTED]", act_payload["output"])
 
         # Unknown action rejected
         status, body = self._req("POST", "/api/action", body={"action": "rm -rf /"}, headers=auth)

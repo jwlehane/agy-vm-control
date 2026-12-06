@@ -1145,7 +1145,11 @@
         <div class="actions-grid">
           <button type="button" class="btn btn-primary" data-action="reap">
             <span>Reap Stopped &amp; Orphan Processes</span>
-            <small>Terminate T-state sessions &amp; orphaned MCPs</small>
+            <small>T-state sessions, stale sidecars &amp; orphan MCPs</small>
+          </button>
+          <button type="button" class="btn" data-action="reap-sidecars">
+            <span>Reap Stale GUI Sidecars</span>
+            <small>Kill detached sidecars with dead LS ports</small>
           </button>
           <button type="button" class="btn" data-action="clean-disk">
             <span>Clean Package Caches</span>
@@ -1181,8 +1185,8 @@
           </button>
         </div>
         <div class="card-header" style="margin-block-start: 0.35rem;">
-          <h2>Active Antigravity Trees</h2>
-          <span class="sub" id="agy-tree-count">0 sessions</span>
+          <h2>Active Antigravity Sessions &amp; GUI Sidecars</h2>
+          <span class="sub" id="agy-tree-count">0 active</span>
         </div>
         <div class="checks-list" id="agy-trees-container"></div>
       </article>
@@ -1293,7 +1297,7 @@
       <div class="help-body">
         <section class="help-section">
           <h4>1. Purpose &amp; Architecture</h4>
-          <p>AGY &amp; VM Memory Control monitors memory, swap, cgroup, and disk health on Linux VMs running the Antigravity CLI (<code>agy</code>). Multiple interactive CLI sessions and Node-based MCP servers can exceed VM memory limits and trigger kernel out-of-memory (OOM) freezes.</p>
+          <p>AGY &amp; VM Memory Control monitors memory, swap, cgroup, and disk health on Linux VMs running both the Antigravity CLI (<code>agy</code>) and Antigravity GUI/IDE sidecars &amp; language servers. Multiple interactive CLI sessions, Node-based MCP servers, and detached GUI sidecars can exceed VM memory limits and trigger kernel out-of-memory (OOM) freezes.</p>
           <p id="help-host-limits">This host enforces three safeguards sized automatically to detected RAM: an isolated zero-MCP headless profile (<code>agy-headless</code>), a Node V8 heap cap (<code>NODE_OPTIONS</code>), and systemd cgroup v2 limits (<code>MemoryHigh</code> / <code>MemoryMax</code>). Open <strong>Review Headroom</strong> in the System Profile card to inspect the exact calculation or raise limits within safe bounds.</p>
         </section>
 
@@ -1317,8 +1321,8 @@
         <section class="help-section">
           <h4>4. Issue Detection &amp; Maintenance Actions</h4>
           <ul>
-            <li><strong>Active Issues:</strong> Automatically detects suspended (<code>Ctrl+Z</code> / <code>T</code>-state) CLI sessions, orphaned MCP servers (<code>PPID=1</code>), elevated RAM or disk usage, missing cgroup limits, and service errors.</li>
-            <li><strong>Remediation &amp; History:</strong> Open issues provide direct remediation actions. Once resolved, items remain visible in history until dismissed individually or cleared in bulk.</li>
+            <li><strong>Active Issues:</strong> Automatically detects suspended (<code>Ctrl+Z</code> / <code>T</code>-state) CLI sessions, orphaned MCP servers (<code>PPID=1</code>), stale Antigravity GUI sidecars attached to dead language-server ports, elevated RAM or disk usage, missing cgroup limits, and service errors.</li>
+            <li><strong>Remediation &amp; History:</strong> Open issues provide direct remediation actions (active GUI sidecars with listening language-server ports are never touched). Once resolved, items remain visible in history until dismissed individually or cleared in bulk.</li>
           </ul>
         </section>
 
@@ -1326,7 +1330,7 @@
           <h4>5. CLI Reference &amp; Keyboard Shortcuts</h4>
           <ul>
             <li><strong>Session Alerts:</strong> The hook in <code>~/.gemini/config/hooks.json</code> (<code>SessionStart</code> and <code>PreInvocation</code>) surfaces resource warnings directly inside local and remote-control <code>agy</code> sessions when thresholds are exceeded.</li>
-            <li><code>agy-vm-clean status | reap | disk | restart-rc | probe | apply | wall-test</code> — Run diagnostics or cleanup from any terminal or remote session.</li>
+            <li><code>agy-vm-clean status | reap | reap-sidecars | disk | deep-clean | restart-rc | probe | headroom | apply | wall-test</code> — Run diagnostics or cleanup from any terminal or remote session.</li>
             <li><code>agy-control</code> (alias <code>agy-ui</code>) — Start the local dashboard service if stopped and open it in the host browser.</li>
             <li><strong>Shortcuts:</strong> <kbd>?</kbd> Documentation • <kbd>r</kbd> Refresh • <kbd>s</kbd> Compact Mode • <kbd>Esc</kbd> Close Dialog.</li>
           </ul>
@@ -1597,13 +1601,13 @@
         renderIssuesAndTopBadge(d);
 
         const treesEl = document.getElementById('agy-trees-container');
-        document.getElementById('agy-tree-count').textContent = `${d.agy_trees.length} session(s)`;
+        document.getElementById('agy-tree-count').textContent = `${d.agy_trees.length} active`;
         treesEl.innerHTML = d.agy_trees.map((t) => `<div class="check-item">
           <div class="check-body">
             <p class="check-title">${escapeHtml(t.kind)} (PID ${t.pid} • ${escapeHtml(t.tty)})</p>
             <p class="check-detail">RSS ${t.rss_mib} MiB • ${escapeHtml(t.cmd)}</p>
           </div>
-          <span class="pill" data-tone="${t.tone}">${escapeHtml(t.heap_cap)}</span>
+          <span class="pill" data-tone="${escapeHtml(t.tone)}">${escapeHtml(t.heap_cap)}</span>
         </div>`).join('');
 
         const tbody = document.getElementById('proc-tbody');
@@ -1629,7 +1633,7 @@
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
-          'X-GB-Token': CSRF_TOKEN,
+          'X-AGY-Token': CSRF_TOKEN,
         },
         body: JSON.stringify(payload),
       });

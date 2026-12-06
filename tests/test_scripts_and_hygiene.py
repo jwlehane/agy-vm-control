@@ -47,12 +47,17 @@ class TestScriptsAndHygiene(unittest.TestCase):
         forbidden = (
             "jlc-board",
             "jlc_role",
+            "gb-hp14",
             "gb-hp14-optimizer",
             "gb-agy-control",
             "gb-board-listener",
             "jlc-node-sync",
+            "X-GB-Token",
         )
         targets = [
+            REPO_DIR / "README.md",
+            REPO_DIR / "CONTRIBUTING.md",
+            REPO_DIR / "SECURITY.md",
             REPO_DIR / "install.sh",
             REPO_DIR / "uninstall.sh",
             REPO_DIR / "app/server.py",

@@ -15,8 +15,10 @@ Provenance:
 
 from __future__ import annotations
 
+import hmac
 import json
 import os
+import re
 import secrets
 import shutil
 import socket
@@ -83,24 +85,30 @@ def build_allowed_actions() -> Dict[str, List[str]]:
     agy_bin = shutil.which("agy") or str(REAL_HOME / ".local/bin/agy")
     actions: Dict[str, List[str]] = {
         "reap": ["/bin/bash", opt_script, "reap"],
+        "reap-sidecars": ["/bin/bash", opt_script, "reap-sidecars"],
         "clean-disk": ["/bin/bash", opt_script, "clean-disk"],
         "deep-clean": ["/bin/bash", opt_script, "deep-clean"],
-        "apply-recommended": ["/usr/bin/python3", probe_script, "--apply"],
+        "apply-recommended": [sys.executable, probe_script, "--apply"],
         "wall-test": ["/bin/bash", clean_cli, "wall-test"],
         "audit": ["/bin/bash", opt_script, "audit"],
         "prune-check": ["/bin/bash", opt_script, "prune-agy"],
         "restart-rc": [
             "/bin/bash",
             "-c",
-            f"systemctl --user restart {DAEMON_UNIT} && sleep 3 && "
-            f"systemctl --user status {DAEMON_UNIT} --no-pager -l && "
-            f"({agy_bin} remote-control status || true)",
+            'systemctl --user restart "$1" && sleep 3 && '
+            'systemctl --user status "$1" --no-pager -l && '
+            '("$2" remote-control status || true)',
+            "_",
+            DAEMON_UNIT,
+            agy_bin,
         ],
         "daemon-logs": [
             "/bin/bash",
             "-c",
-            f"systemctl --user status {DAEMON_UNIT} --no-pager -l && echo '' && "
-            f"journalctl --user -u {DAEMON_UNIT} -n 35 --no-pager",
+            'systemctl --user status "$1" --no-pager -l && echo "" && '
+            'journalctl --user -u "$1" -n 35 --no-pager',
+            "_",
+            DAEMON_UNIT,
         ],
     }
 
@@ -207,6 +215,127 @@ def collect_mem_and_swap() -> Dict[str, Any]:
     }
 
 
+_TOKEN_ASSIGN_RE = re.compile(
+    r"""(['"]?(?:[A-Za-z0-9_]*_)?(?:TOKEN|API_KEY|SECRET_KEY|ACCESS_KEY|SECRET|PASSWORD|PASSWD)['"]?=)(?:'(?:[^']|'\\'')*'|"(?:\\.|[^"\\])*"|[^\s;'"]+)""",
+    re.IGNORECASE,
+)
+_TOKEN_FLAG_RE = re.compile(
+    r"""(--[A-Za-z0-9_-]*(?:token|api-key|api_key|secret|password)(?:=|\s+))(?:'(?:[^']|'\\'')*'|"(?:\\.|[^"\\])*"|[^\s;'"]+)""",
+    re.IGNORECASE,
+)
+_BEARER_RE = re.compile(
+    r"""(\bBearer\s+)(?:'(?:[^']|'\\'')*'|"(?:\\.|[^"\\])*"|[^\s;'"]+)""",
+    re.IGNORECASE,
+)
+
+
+def sanitize_cmd(cmd: str) -> str:
+    """Redact sensitive *_TOKEN / credential env assignments, --*token flags, and Bearer tokens."""
+    if not cmd:
+        return ""
+    out = _TOKEN_ASSIGN_RE.sub(r"\1[REDACTED]", cmd)
+    out = _TOKEN_FLAG_RE.sub(r"\1[REDACTED]", out)
+    out = _BEARER_RE.sub(r"\1[REDACTED]", out)
+    return out
+
+
+def collect_listening_ports(proc_net_dir: Path = Path("/proc/net")) -> set[int]:
+    """Read /proc/net/tcp and /proc/net/tcp6 for TCP_LISTEN (0A) ports without subprocesses."""
+    ports: set[int] = set()
+    for net_name in ("tcp", "tcp6"):
+        raw = read_text(proc_net_dir / net_name)
+        if not raw:
+            continue
+        for line in raw.splitlines()[1:]:
+            cols = line.split()
+            if len(cols) >= 4 and cols[3].upper() == "0A":
+                local_addr = cols[1]
+                if ":" in local_addr:
+                    try:
+                        port = int(local_addr.rsplit(":", 1)[1], 16)
+                        if 1 <= port <= 65535:
+                            ports.add(port)
+                    except ValueError:
+                        pass
+    return ports
+
+
+def _read_proc_environ_map(pid: int) -> Dict[str, str]:
+    try:
+        raw = Path(f"/proc/{pid}/environ").read_bytes()
+    except OSError:
+        return {}
+    env_map: Dict[str, str] = {}
+    for entry in raw.split(b"\x00"):
+        if b"=" in entry:
+            k, v = entry.split(b"=", 1)
+            env_map[k.decode("utf-8", errors="replace")] = v.decode("utf-8", errors="replace")
+    return env_map
+
+
+def _extract_env_val(cmd: str, env_map: Dict[str, str], key: str) -> str:
+    if key in env_map:
+        return env_map[key]
+    pat = re.compile(
+        rf"""(?:^|[\s;])(?:'{re.escape(key)}'|"{re.escape(key)}"|{re.escape(key)})=(?:'((?:[^']|'\\'')*)'|"((?:\\.|[^"\\])*)"|([^\s;]+))"""
+    )
+    m = pat.search(cmd)
+    if not m:
+        return ""
+    if m.group(1) is not None:
+        return m.group(1).replace("'\\''", "'")
+    if m.group(2) is not None:
+        return re.sub(r'\\(["\\])', r"\1", m.group(2))
+    return m.group(3) or ""
+
+
+def _is_sidecar_metadata(meta_raw: str) -> bool:
+    if not meta_raw:
+        return False
+    try:
+        data = json.loads(meta_raw)
+        return isinstance(data, dict) and isinstance(data.get("sidecar"), dict)
+    except Exception:
+        return bool(re.search(r'"sidecar"\s*:\s*\{', meta_raw)) and '"sidecarId"' in meta_raw
+
+
+def _parse_sidecar_meta(meta_raw: str) -> tuple[str, str]:
+    sidecar_id = ""
+    display_name = ""
+    if meta_raw:
+        try:
+            data = json.loads(meta_raw)
+            if isinstance(data, dict):
+                sc = data.get("sidecar") if isinstance(data.get("sidecar"), dict) else {}
+                sidecar_id = str(sc.get("sidecarId") or "")
+                cfg = sc.get("config") if isinstance(sc.get("config"), dict) else {}
+                ui_cfg = cfg.get("uiConfig") if isinstance(cfg.get("uiConfig"), dict) else {}
+                display_name = str(cfg.get("displayName") or ui_cfg.get("displayName") or "")
+        except Exception:
+            pass
+        if not sidecar_id:
+            m_id = re.search(r'"sidecarId"\s*:\s*"([^"]+)"', meta_raw)
+            if m_id:
+                sidecar_id = m_id.group(1)
+        if not display_name:
+            m_dn = re.search(r'"displayName"\s*:\s*"([^"]+)"', meta_raw)
+            if m_dn:
+                display_name = m_dn.group(1)
+    if not display_name:
+        display_name = sidecar_id.rsplit("/", 1)[-1] if sidecar_id else "GUI Sidecar"
+    return sidecar_id, display_name
+
+
+def _parse_ls_port(ls_addr: str) -> int | None:
+    if not ls_addr or ":" not in ls_addr:
+        return None
+    port_str = ls_addr.rsplit(":", 1)[1].split("/", 1)[0].strip()
+    if not port_str.isdigit():
+        return None
+    port = int(port_str)
+    return port if 1 <= port <= 65535 else None
+
+
 def collect_cgroup_and_processes() -> Dict[str, Any]:
     cur_b = int(read_text(CGROUP_DIR / "memory.current", "0") or "0")
     high_raw = read_text(CGROUP_DIR / "memory.high", "max")
@@ -223,38 +352,134 @@ def collect_cgroup_and_processes() -> Dict[str, Any]:
         timeout=5,
         check=False,
     )
+    listening_ports = collect_listening_ports()
+
+    ps_rows: List[Dict[str, Any]] = []
+    procs_by_pid: Dict[int, Dict[str, Any]] = {}
+    children_by_ppid: Dict[int, List[int]] = {}
+
+    for line in ps_res.stdout.splitlines()[1:]:
+        parts = line.strip().split(None, 6)
+        if len(parts) < 7:
+            continue
+        pid_s, ppid_s, tty, stat, rss_kb_s, pmem, cmd = parts
+        try:
+            pid_i = int(pid_s)
+            ppid_i = int(ppid_s)
+            rss_kb_i = int(rss_kb_s)
+        except ValueError:
+            continue
+        row = {
+            "pid": pid_i,
+            "pid_str": pid_s,
+            "ppid": ppid_i,
+            "ppid_str": ppid_s,
+            "tty": tty,
+            "stat": stat,
+            "rss_kb": rss_kb_i,
+            "rss_mib": round(rss_kb_i / 1024, 1),
+            "pmem": pmem,
+            "cmd": cmd,
+        }
+        ps_rows.append(row)
+        procs_by_pid[pid_i] = row
+        children_by_ppid.setdefault(ppid_i, []).append(pid_i)
+
+    def _collect_subtree(root_pid: int) -> tuple[List[int], float]:
+        visited: set[int] = set()
+        stack = [root_pid]
+        tree_pids: List[int] = []
+        total_kb = 0
+        while stack:
+            cur = stack.pop()
+            if cur in visited:
+                continue
+            visited.add(cur)
+            tree_pids.append(cur)
+            proc = procs_by_pid.get(cur)
+            if proc:
+                total_kb += proc["rss_kb"]
+            for child in children_by_ppid.get(cur, ()):
+                if child not in visited:
+                    stack.append(child)
+        return tree_pids, round(total_kb / 1024, 1)
+
+    # Identify GUI sidecar candidates (check cmd first, fallback to /proc/<pid>/environ)
+    # Only match processes whose ANTIGRAVITY_SOURCE_METADATA has a "sidecar" payload
+    # (ignore regular run_command tool processes which carry {"tool": ...}).
+    sidecar_candidates: Dict[int, tuple[str, str]] = {}
+    for row in ps_rows:
+        pid_i = row["pid"]
+        cmd = row["cmd"]
+        meta_raw = ""
+        ls_addr = ""
+        if "ANTIGRAVITY_SOURCE_METADATA" in cmd or "ANTIGRAVITY_LS_ADDRESS" in cmd:
+            meta_raw = _extract_env_val(cmd, {}, "ANTIGRAVITY_SOURCE_METADATA")
+            ls_addr = _extract_env_val(cmd, {}, "ANTIGRAVITY_LS_ADDRESS")
+        if not meta_raw or not ls_addr:
+            env_map = _read_proc_environ_map(pid_i)
+            if not meta_raw:
+                meta_raw = env_map.get("ANTIGRAVITY_SOURCE_METADATA", "")
+            if not ls_addr:
+                ls_addr = env_map.get("ANTIGRAVITY_LS_ADDRESS", "")
+        if _is_sidecar_metadata(meta_raw) and ls_addr:
+            sidecar_candidates[pid_i] = (meta_raw, ls_addr)
+
+    # Keep only top-level sidecar roots (skip descendants whose ancestor is already a sidecar)
+    sidecar_roots: Dict[int, tuple[str, str]] = {}
+    for pid_i, meta_pair in sidecar_candidates.items():
+        anc = procs_by_pid[pid_i]["ppid"]
+        seen_anc: set[int] = {pid_i}
+        has_sidecar_ancestor = False
+        while anc in procs_by_pid and anc not in seen_anc:
+            if anc in sidecar_candidates:
+                has_sidecar_ancestor = True
+                break
+            seen_anc.add(anc)
+            anc = procs_by_pid[anc]["ppid"]
+        if not has_sidecar_ancestor:
+            sidecar_roots[pid_i] = meta_pair
 
     top_processes: List[Dict[str, Any]] = []
     agy_trees: List[Dict[str, Any]] = []
+    gui_sidecars: List[Dict[str, Any]] = []
+    stale_sidecars: List[Dict[str, Any]] = []
     headless_mcp_count = 0
     headless_agy_count = 0
     suspended_agy: List[Dict[str, Any]] = []
     orphan_mcps: List[Dict[str, Any]] = []
     uncapped_agy: List[str] = []
 
-    for line in ps_res.stdout.splitlines()[1:]:
-        parts = line.strip().split(None, 6)
-        if len(parts) < 7:
-            continue
-        pid, ppid, tty, stat, rss_kb, pmem, cmd = parts
-        rss_mib = round(int(rss_kb) / 1024, 1)
+    for row in ps_rows:
+        pid_i = row["pid"]
+        pid = row["pid_str"]
+        ppid = row["ppid_str"]
+        tty = row["tty"]
+        stat = row["stat"]
+        rss_mib = row["rss_mib"]
+        pmem = row["pmem"]
+        cmd = row["cmd"]
+        clean_cmd = sanitize_cmd(cmd)
 
         if len(top_processes) < 10:
             top_processes.append(
                 {
-                    "pid": int(pid),
+                    "pid": pid_i,
                     "tty": tty,
                     "stat": stat,
                     "rss_mib": rss_mib,
                     "mem_pct": pmem,
-                    "cmd": cmd[:140],
+                    "cmd": clean_cmd[:140],
                 }
             )
 
         if pid in cg_procs and any(k in cmd for k in ("mcp", "chrome-devtools", "npm exec")):
             headless_mcp_count += 1
 
-        if "/agy remote-control serve" in cmd or cmd == "agy" or cmd.startswith("agy "):
+        exe_tok = cmd.split()[0] if cmd.split() else ""
+        exe_base = os.path.basename(exe_tok)
+
+        if "/agy remote-control serve" in cmd or exe_base == "agy":
             env_raw = read_text(Path(f"/proc/{pid}/environ"))
             has_cap = "--max-old-space-size=" in env_raw
             if not has_cap:
@@ -267,18 +492,74 @@ def collect_cgroup_and_processes() -> Dict[str, Any]:
             else:
                 kind = "Interactive CLI Session"
             if stat.startswith("T"):
-                suspended_agy.append({"pid": pid, "rss_mib": rss_mib, "cmd": cmd[:60]})
+                suspended_agy.append({"pid": pid, "rss_mib": rss_mib, "cmd": clean_cmd[:60]})
             agy_trees.append(
                 {
-                    "pid": int(pid),
+                    "pid": pid_i,
                     "tty": tty,
                     "rss_mib": rss_mib,
                     "kind": kind,
-                    "cmd": cmd[:100],
+                    "cmd": clean_cmd[:100],
                     "heap_cap": "Suspended (T)" if stat.startswith("T") else (f"Heap Cap {EXPECTED_HEAP_MB}M" if has_cap else "Uncapped"),
                     "tone": "warn" if (stat.startswith("T") or not has_cap) else "ok",
                 }
             )
+        elif pid_i in sidecar_roots:
+            meta_raw, ls_addr = sidecar_roots[pid_i]
+            sidecar_id, display_name = _parse_sidecar_meta(meta_raw)
+            ls_port = _parse_ls_port(ls_addr)
+            is_stale = bool(ls_port and ls_port not in listening_ports)
+            tree_pids, tree_rss_mib = _collect_subtree(pid_i)
+            sc_entry = {
+                "pid": pid_i,
+                "tty": tty,
+                "rss_mib": tree_rss_mib,
+                "tree_rss_mib": tree_rss_mib,
+                "tree_pids": tree_pids,
+                "sidecar_id": sidecar_id,
+                "display_name": display_name,
+                "ls_port": ls_port,
+                "is_stale": is_stale,
+                "kind": f"GUI Sidecar: {display_name}",
+                "cmd": sanitize_cmd(
+                    f"{sidecar_id or display_name} • LS :{ls_port if ls_port else '?'} • {len(tree_pids)} proc(s)"
+                )[:100],
+                "heap_cap": (
+                    f"Stale (LS :{ls_port} dead)"
+                    if is_stale
+                    else (f"Active (LS :{ls_port})" if ls_port else "Active")
+                ),
+                "tone": "warn" if is_stale else "ok",
+            }
+            gui_sidecars.append(sc_entry)
+            if is_stale:
+                stale_sidecars.append(sc_entry)
+            agy_trees.append(sc_entry)
+        else:
+            if exe_base.startswith("language_server_linux") or exe_base.startswith("language_server_shim"):
+                agy_trees.append(
+                    {
+                        "pid": pid_i,
+                        "tty": tty,
+                        "rss_mib": rss_mib,
+                        "kind": "Antigravity Language Server",
+                        "cmd": clean_cmd[:100],
+                        "heap_cap": "Suspended (T)" if stat.startswith("T") else "GUI Language Server",
+                        "tone": "warn" if stat.startswith("T") else "ok",
+                    }
+                )
+            elif exe_base == "antigravity" and "--type=" not in cmd:
+                agy_trees.append(
+                    {
+                        "pid": pid_i,
+                        "tty": tty,
+                        "rss_mib": rss_mib,
+                        "kind": "Antigravity GUI (Electron)",
+                        "cmd": clean_cmd[:100],
+                        "heap_cap": "Suspended (T)" if stat.startswith("T") else "GUI Main",
+                        "tone": "warn" if stat.startswith("T") else "ok",
+                    }
+                )
 
         if (
             ppid == "1"
@@ -330,6 +611,11 @@ def collect_cgroup_and_processes() -> Dict[str, Any]:
         "suspended_agy": suspended_agy,
         "orphan_mcps": orphan_mcps,
         "uncapped_agy": uncapped_agy,
+        "stale_sidecars": stale_sidecars,
+        "gui_sidecars": {
+            "total": len(gui_sidecars),
+            "stale": len(stale_sidecars),
+        },
     }
 
 
@@ -465,6 +751,23 @@ def sync_issues_and_guardrails(
             "auto_resolution": f"Reaped {len(cp['orphan_mcps'])} orphan MCP process(es) ({names}, ~{total_mib} MiB freed).",
         }
 
+    if cp.get("stale_sidecars"):
+        pids = ",".join(sorted(str(x["pid"]) for x in cp["stale_sidecars"]))
+        names = ", ".join(
+            f"{x['display_name']} (PID {x['pid']}, dead LS :{x['ls_port']}, {x['tree_rss_mib']} MiB)"
+            for x in cp["stale_sidecars"]
+        )
+        total_mib = round(sum(x["tree_rss_mib"] for x in cp["stale_sidecars"]), 1)
+        fp = f"stale_sidecars:{pids}"
+        active_detectors[fp] = {
+            "severity": "warn",
+            "title": f"{len(cp['stale_sidecars'])} stale Antigravity GUI sidecar(s) holding {total_mib} MiB",
+            "detail": f"Attached to non-listening language server port(s): {names}.",
+            "fix_action": "reap-sidecars",
+            "fix_label": "Reap Stale Sidecars",
+            "auto_resolution": f"Reaped {len(cp['stale_sidecars'])} stale Antigravity GUI sidecar(s) (~{total_mib} MiB freed).",
+        }
+
     psi_val = float(ms["ram"]["psi_some_avg10"] or 0.0)
     if ms["ram"]["used_pct"] >= warn_ram or psi_val >= 5.0:
         sev = "danger" if (ms["ram"]["used_pct"] >= danger_ram or psi_val >= 15.0) else "warn"
@@ -573,12 +876,17 @@ def sync_issues_and_guardrails(
                     it.get("title") != det["title"]
                     or it.get("detail") != det["detail"]
                     or it.get("severity") != det["severity"]
+                    or it.get("fix_action") != det["fix_action"]
+                    or it.get("fix_label") != det["fix_label"]
+                    or it.get("pending_resolution") != det["auto_resolution"]
                 ):
                     it["title"] = det["title"]
                     it["detail"] = det["detail"]
                     it["severity"] = det["severity"]
+                    it["fix_action"] = det["fix_action"]
+                    it["fix_label"] = det["fix_label"]
+                    it["pending_resolution"] = det["auto_resolution"]
                     changed = True
-                it["pending_resolution"] = det["auto_resolution"]
             else:
                 dismissed_fps.discard(fp)
                 new_item = {
@@ -840,6 +1148,7 @@ def collect_status() -> Dict[str, Any]:
         "issues_summary": issue_bundle["issues_summary"],
         "guardrails": issue_bundle["guardrails"],
         "agy_trees": cp["agy_trees"],
+        "gui_sidecars": cp["gui_sidecars"],
         "top_processes": cp["top_processes"],
     }
 
@@ -858,8 +1167,8 @@ class DashboardHandler(BaseHTTPRequestHandler):
         self.wfile.write(body)
 
     def _check_host(self) -> bool:
-        host_hdr = (self.headers.get("Host") or "").split(":")[0].lower()
-        return host_hdr in ("127.0.0.1", "localhost")
+        host_hdr = (self.headers.get("Host") or "").strip().lower()
+        return bool(re.fullmatch(r"(?:127\.0\.0\.1|localhost)(?::\d{1,5})?", host_hdr))
 
     def do_GET(self) -> None:
         if not self._check_host():
@@ -889,16 +1198,22 @@ class DashboardHandler(BaseHTTPRequestHandler):
         if not self._check_host():
             self._send_bytes(HTTPStatus.FORBIDDEN, "text/plain; charset=utf-8", b"Forbidden host")
             return
-        token = self.headers.get("X-AGY-Token") or self.headers.get("X-GB-Token")
-        if token != CSRF_TOKEN:
+        token = self.headers.get("X-AGY-Token") or ""
+        if not hmac.compare_digest(token, CSRF_TOKEN):
             self._send_bytes(HTTPStatus.FORBIDDEN, "application/json", b'{"ok":false,"output":"Invalid CSRF token"}')
             return
 
-        length = min(4096, int(self.headers.get("Content-Length", "0") or "0"))
-        raw = self.rfile.read(length)
+        try:
+            raw_len = int(self.headers.get("Content-Length", "0") or "0")
+        except ValueError:
+            raw_len = 0
+        length = max(0, min(4096, raw_len))
+        raw = self.rfile.read(length) if length > 0 else b""
         try:
             req = json.loads(raw.decode("utf-8")) if raw else {}
         except Exception:
+            req = {}
+        if not isinstance(req, dict):
             req = {}
 
         if self.path == "/api/issues/dismiss":
@@ -977,7 +1292,7 @@ class DashboardHandler(BaseHTTPRequestHandler):
         env["PATH"] = f"{REAL_HOME}/.local/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin"
         try:
             proc = subprocess.run(cmd, capture_output=True, text=True, timeout=60, env=env, check=False)
-            out = (proc.stdout or "") + (("\n" + proc.stderr) if proc.stderr else "")
+            out = sanitize_cmd((proc.stdout or "") + (("\n" + proc.stderr) if proc.stderr else ""))
             if action == "apply-recommended" and proc.returncode == 0:
                 SYSTEM_PROFILE = probe_system(STATE_DIR)
                 EXPECTED_HEAP_MB = str(SYSTEM_PROFILE["effective"]["heap_cap_mb"])
