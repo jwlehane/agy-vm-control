@@ -449,6 +449,7 @@ def collect_cgroup_and_processes() -> Dict[str, Any]:
     suspended_agy: List[Dict[str, Any]] = []
     orphan_mcps: List[Dict[str, Any]] = []
     uncapped_agy: List[str] = []
+    uncapped_agy_details: List[Dict[str, str]] = []
 
     for row in ps_rows:
         pid_i = row["pid"]
@@ -482,8 +483,15 @@ def collect_cgroup_and_processes() -> Dict[str, Any]:
         if "/agy remote-control serve" in cmd or exe_base == "agy":
             env_raw = read_text(Path(f"/proc/{pid}/environ"))
             has_cap = "--max-old-space-size=" in env_raw
+            try:
+                cwd_full = os.readlink(f"/proc/{pid}/cwd")
+                cwd_name = Path(cwd_full).name or cwd_full
+            except OSError:
+                cwd_full = ""
+                cwd_name = ""
             if not has_cap:
                 uncapped_agy.append(pid)
+                uncapped_agy_details.append({"pid": pid, "tty": tty, "cwd": cwd_name})
             if "remote-control serve" in cmd:
                 headless_agy_count += 1
                 kind = "Headless Remote-Control Daemon"
@@ -497,6 +505,7 @@ def collect_cgroup_and_processes() -> Dict[str, Any]:
                 {
                     "pid": pid_i,
                     "tty": tty,
+                    "cwd": cwd_name,
                     "rss_mib": rss_mib,
                     "kind": kind,
                     "cmd": clean_cmd[:100],
@@ -611,6 +620,7 @@ def collect_cgroup_and_processes() -> Dict[str, Any]:
         "suspended_agy": suspended_agy,
         "orphan_mcps": orphan_mcps,
         "uncapped_agy": uncapped_agy,
+        "uncapped_agy_details": uncapped_agy_details,
         "stale_sidecars": stale_sidecars,
         "gui_sidecars": {
             "total": len(gui_sidecars),
@@ -948,14 +958,21 @@ def sync_issues_and_guardrails(
         heap_fix_action = "apply-recommended"
         heap_fix_label = "Apply Recommended Limits"
     else:
-        pid_list = ", ".join(uncapped_pids[:6]) + ("..." if len(uncapped_pids) > 6 else "")
+        details = cp.get("uncapped_agy_details") or [{"pid": p, "tty": "?", "cwd": ""} for p in uncapped_pids]
+        labels = []
+        for item in details[:6]:
+            loc = f"{item['cwd']}, " if item.get("cwd") else ""
+            labels.append(f"{item.get('tty', '?')} ({loc}PID {item['pid']})")
+        session_list = ", ".join(labels) + ("..." if len(details) > 6 else "")
         heap_detail = (
-            f"Shell config is set, but {len(uncapped_pids)} running agy session(s) "
-            f"(PID {pid_list}) started without NODE_OPTIONS."
+            f"Shell config is set, but {len(uncapped_pids)} running agy session(s) started before "
+            f"NODE_OPTIONS was exported: {session_list}."
         )
         heap_remediation = (
-            f"Run 'source ~/.bash_aliases' and restart those agy terminal sessions so they inherit "
-            f"NODE_OPTIONS=--max-old-space-size={rec_heap_mb}."
+            "In each listed terminal tab, exit agy (Ctrl+D twice) and run: "
+            "source ~/.bash_aliases && agy --continue "
+            "(live interactive tabs cannot be safely respawned from a background daemon; "
+            "newly opened tabs inherit NODE_OPTIONS automatically)."
         )
         heap_fix_action = None
         heap_fix_label = None

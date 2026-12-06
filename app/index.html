@@ -1602,13 +1602,16 @@
 
         const treesEl = document.getElementById('agy-trees-container');
         document.getElementById('agy-tree-count').textContent = `${d.agy_trees.length} active`;
-        treesEl.innerHTML = d.agy_trees.map((t) => `<div class="check-item">
+        treesEl.innerHTML = d.agy_trees.map((t) => {
+          const cwdTag = t.cwd ? ` • ${escapeHtml(t.cwd)}` : '';
+          return `<div class="check-item">
           <div class="check-body">
-            <p class="check-title">${escapeHtml(t.kind)} (PID ${t.pid} • ${escapeHtml(t.tty)})</p>
+            <p class="check-title">${escapeHtml(t.kind)}${cwdTag} (PID ${t.pid} • ${escapeHtml(t.tty)})</p>
             <p class="check-detail">RSS ${t.rss_mib} MiB • ${escapeHtml(t.cmd)}</p>
           </div>
           <span class="pill" data-tone="${escapeHtml(t.tone)}">${escapeHtml(t.heap_cap)}</span>
-        </div>`).join('');
+        </div>`;
+        }).join('');
 
         const tbody = document.getElementById('proc-tbody');
         tbody.innerHTML = d.top_processes.map((p) => `<tr>
