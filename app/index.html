@@ -584,22 +584,83 @@
 
     details.guardrails-drawer {
       border-block-start: 1px solid var(--border);
-      padding-block-start: 0.6rem;
-      font-size: 0.78rem;
+      padding-block-start: 0.7rem;
+      font-size: 0.8rem;
     }
 
     details.guardrails-drawer summary {
       cursor: pointer;
-      color: var(--muted);
-      font-weight: 600;
+      color: var(--text);
+      font-weight: 650;
       user-select: none;
     }
 
-    .guardrails-pills {
+    .guardrails-intro {
+      margin: 0.45rem 0 0.6rem;
+      font-size: 0.76rem;
+      color: var(--muted);
+    }
+
+    .guardrails-list {
+      display: grid;
+      gap: 0.45rem;
+    }
+
+    .guardrail-row {
+      display: grid;
+      gap: 0.28rem;
+      padding: 0.6rem 0.75rem;
+      border-radius: 9px;
+      background: var(--surface-elevated);
+      border: 1px solid var(--border);
+      border-inline-start: 3px solid var(--ok);
+    }
+
+    .guardrail-row[data-ok="false"] {
+      border-inline-start-color: var(--danger);
+      background: color-mix(in srgb, var(--danger) 6%, var(--surface-elevated));
+    }
+
+    .guardrail-head {
       display: flex;
       flex-wrap: wrap;
-      gap: 0.4rem;
-      margin-block-start: 0.5rem;
+      align-items: safe center;
+      gap: 0.45rem;
+    }
+
+    .guardrail-name {
+      font-weight: 650;
+      font-size: 0.82rem;
+    }
+
+    .guardrail-desc {
+      margin: 0;
+      font-size: 0.75rem;
+      color: var(--muted);
+    }
+
+    .guardrail-status {
+      margin: 0;
+      font-size: 0.74rem;
+      font-family: var(--font-mono);
+      color: var(--text);
+      overflow-wrap: anywhere;
+    }
+
+    .guardrail-fix {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: safe center;
+      gap: 0.5rem;
+      margin-block-start: 0.15rem;
+      padding-block-start: 0.35rem;
+      border-block-start: 1px dashed color-mix(in srgb, var(--border) 70%, transparent);
+      font-size: 0.75rem;
+      color: var(--warn);
+    }
+
+    .guardrail-fix span {
+      flex: 1 1 200px;
     }
 
     .check-item {
@@ -1069,9 +1130,10 @@
           </div>
         </div>
         <div class="issues-feed" id="issues-container" aria-live="polite"></div>
-        <details class="guardrails-drawer">
-          <summary id="guardrails-summary">🛡 Baseline OOM Guardrails (--/-- active)</summary>
-          <div class="guardrails-pills" id="guardrails-container"></div>
+        <details class="guardrails-drawer" id="guardrails-drawer">
+          <summary id="guardrails-summary">OOM Prevention Baseline (--/-- passing)</summary>
+          <p class="guardrails-intro">Automated checks verifying that memory ceilings, swap, disk headroom, and daemon isolation are configured on this VM. Failing checks appear first with remediation steps.</p>
+          <div class="guardrails-list" id="guardrails-container"></div>
         </details>
       </article>
 
@@ -1424,11 +1486,37 @@
       }
 
       if (d.guardrails) {
-        document.getElementById('guardrails-summary').textContent =
-          `🛡 Baseline OOM Guardrails (${d.guardrails.healthy_count}/${d.guardrails.total_count} active)`;
-        document.getElementById('guardrails-container').innerHTML = d.guardrails.items.map((g) =>
-          `<span class="pill" data-tone="${g.ok ? 'ok' : 'danger'}"><span class="dot"></span>${escapeHtml(g.name)}</span>`
-        ).join('');
+        const drawer = document.getElementById('guardrails-drawer');
+        const failing = d.guardrails.total_count - d.guardrails.healthy_count;
+        document.getElementById('guardrails-summary').textContent = failing > 0
+          ? `OOM Prevention Baseline (${d.guardrails.healthy_count}/${d.guardrails.total_count} passing — ${failing} needs attention)`
+          : `OOM Prevention Baseline (${d.guardrails.healthy_count}/${d.guardrails.total_count} passing)`;
+
+        if (drawer && !drawer.dataset.userToggled && failing > 0) {
+          drawer.open = true;
+        }
+
+        const ordered = [...d.guardrails.items].sort((a, b) => Number(a.ok) - Number(b.ok));
+        document.getElementById('guardrails-container').innerHTML = ordered.map((g) => {
+          const badge = g.ok
+            ? `<span class="pill" data-tone="ok" style="margin-inline-start:auto;"><span class="dot"></span>PASS</span>`
+            : `<span class="pill" data-tone="danger" style="margin-inline-start:auto;"><span class="dot"></span>ACTION NEEDED</span>`;
+          const fixBtn = (!g.ok && g.fix_action)
+            ? `<button type="button" class="btn btn-inline btn-primary" data-fix-action="${escapeHtml(g.fix_action)}" data-fix-label="${escapeHtml(g.fix_label || g.fix_action)}">${escapeHtml(g.fix_label || 'Fix')}</button>`
+            : '';
+          const fixRow = (!g.ok && (g.remediation || fixBtn))
+            ? `<div class="guardrail-fix"><span><strong>How to fix:</strong> ${escapeHtml(g.remediation || '')}</span>${fixBtn}</div>`
+            : '';
+          return `<div class="guardrail-row" data-ok="${g.ok ? 'true' : 'false'}">
+            <div class="guardrail-head">
+              <span class="guardrail-name">${escapeHtml(g.name)}</span>
+              ${badge}
+            </div>
+            ${g.description ? `<p class="guardrail-desc">${escapeHtml(g.description)}</p>` : ''}
+            ${g.status_detail ? `<p class="guardrail-status">${escapeHtml(g.status_detail)}</p>` : ''}
+            ${fixRow}
+          </div>`;
+        }).join('');
       }
     }
 
@@ -1731,6 +1819,17 @@
 
     document.getElementById('clear-resolved-btn').addEventListener('click', () => {
       dismissIssue({ all_resolved: true });
+    });
+
+    document.getElementById('guardrails-drawer')?.addEventListener('toggle', (e) => {
+      e.currentTarget.dataset.userToggled = '1';
+    });
+
+    document.getElementById('guardrails-container')?.addEventListener('click', (e) => {
+      const fixBtn = e.target.closest('button[data-fix-action]');
+      if (fixBtn) {
+        runAction(fixBtn.dataset.fixAction, fixBtn.dataset.fixLabel);
+      }
     });
 
     document.getElementById('issues-container').addEventListener('click', (e) => {

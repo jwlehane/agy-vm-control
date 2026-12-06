@@ -622,15 +622,129 @@ def sync_issues_and_guardrails(
             ledger["dismissed_fingerprints"] = sorted(dismissed_fps)
             save_ledger(ledger)
 
+    eff_limits = profile.get("effective", rec)
+    eff_high_mb = int(eff_limits.get("memory_high_mb", rec["memory_high_mb"]))
+    eff_max_mb = int(eff_limits.get("memory_max_mb", rec["memory_max_mb"]))
+    uncapped_pids = cp["uncapped_agy"]
+    headless_cnt = cp["cgroup"]["headless_agy_count"]
+    mcp_cnt = cp["cgroup"]["headless_mcp_count"]
+
+    if heap_alias_ok and not uncapped_pids:
+        heap_detail = f"Shell exports --max-old-space-size={rec_heap_mb} and all active agy sessions have a heap cap."
+        heap_remediation = ""
+        heap_fix_action = None
+        heap_fix_label = None
+    elif not heap_alias_ok:
+        heap_detail = "NODE_OPTIONS=--max-old-space-size is not configured in ~/.bash_aliases or ~/.bashrc."
+        heap_remediation = "Click Apply Recommended Limits to write the shell heap cap, then open a new terminal."
+        heap_fix_action = "apply-recommended"
+        heap_fix_label = "Apply Recommended Limits"
+    else:
+        pid_list = ", ".join(uncapped_pids[:6]) + ("..." if len(uncapped_pids) > 6 else "")
+        heap_detail = (
+            f"Shell config is set, but {len(uncapped_pids)} running agy session(s) "
+            f"(PID {pid_list}) started without NODE_OPTIONS."
+        )
+        heap_remediation = (
+            f"Run 'source ~/.bash_aliases' and restart those agy terminal sessions so they inherit "
+            f"NODE_OPTIONS=--max-old-space-size={rec_heap_mb}."
+        )
+        heap_fix_action = None
+        heap_fix_label = None
+
     guardrails = [
-        {"name": "Single Headless Service", "ok": active_rc and cp["cgroup"]["headless_agy_count"] == 1},
-        {"name": "Cgroup Memory Caps", "ok": cp["cgroup"]["caps_enforced"]},
-        {"name": "Zero Headless Chrome/MCPs", "ok": cp["cgroup"]["headless_mcp_count"] == 0},
-        {"name": f"V8 {rec_heap_mb}M Heap Cap", "ok": heap_alias_ok and not cp["uncapped_agy"]},
-        {"name": "Swap Capacity", "ok": ms["swap"]["total_gib"] >= swap_low_gib},
-        {"name": "Root Disk Headroom", "ok": disk["used_pct"] < warn_disk},
-        {"name": "AGY Wall Alert Hook", "ok": wall_hook_ok},
-        {"name": "No Duplicate Hooks", "ok": bashrc_clean},
+        {
+            "name": "Single Headless Service",
+            "ok": active_rc and headless_cnt == 1,
+            "description": "Ensures exactly one remote-control daemon is running with no duplicate instances.",
+            "status_detail": (
+                f"{DAEMON_UNIT} is active with 1 headless instance."
+                if (active_rc and headless_cnt == 1)
+                else f"{DAEMON_UNIT} active={active_rc}, running instances={headless_cnt}."
+            ),
+            "remediation": f"Restart {DAEMON_UNIT} to restore a single clean headless instance.",
+            "fix_action": "restart-rc",
+            "fix_label": "Restart Headless Service",
+        },
+        {
+            "name": "Cgroup Memory Caps",
+            "ok": cp["cgroup"]["caps_enforced"],
+            "description": "Enforces systemd cgroup v2 MemoryHigh and MemoryMax ceilings on the headless daemon.",
+            "status_detail": (
+                f"Active ceiling: {cp['cgroup']['high_gib']} GiB soft / {cp['cgroup']['max_gib']} GiB hard."
+                if cp["cgroup"]["caps_enforced"]
+                else f"No cgroup memory limit enforced (target: {eff_high_mb}M / {eff_max_mb}M)."
+            ),
+            "remediation": "Apply Recommended Limits to install the systemd cgroup drop-in and restart the daemon.",
+            "fix_action": "apply-recommended",
+            "fix_label": "Apply Recommended Limits",
+        },
+        {
+            "name": "Zero Headless Chrome/MCPs",
+            "ok": mcp_cnt == 0,
+            "description": "Verifies the background daemon is not spawning heavy browser or stdio MCP child trees.",
+            "status_detail": (
+                "0 MCP or automation Chrome processes inside the headless cgroup."
+                if mcp_cnt == 0
+                else f"Detected {mcp_cnt} unexpected MCP/Chrome process(es) inside the headless cgroup."
+            ),
+            "remediation": "Restart the headless service so it relaunches under the isolated zero-MCP profile.",
+            "fix_action": "restart-rc",
+            "fix_label": "Restart Headless Service",
+        },
+        {
+            "name": f"V8 Heap Cap ({rec_heap_mb} MiB)",
+            "ok": heap_alias_ok and not uncapped_pids,
+            "description": "Caps Node/V8 heap size via NODE_OPTIONS so MCP servers garbage-collect before exhausting RAM.",
+            "status_detail": heap_detail,
+            "remediation": heap_remediation,
+            "fix_action": heap_fix_action,
+            "fix_label": heap_fix_label,
+        },
+        {
+            "name": "Swap Capacity",
+            "ok": ms["swap"]["total_gib"] >= swap_low_gib,
+            "description": "Confirms sufficient swap space is available to absorb short memory spikes without OOM kills.",
+            "status_detail": f"{ms['swap']['total_gib']} GiB swap configured (minimum recommended: {swap_low_gib} GiB).",
+            "remediation": f"Run a diagnostic audit or configure at least {rec['swap_target_gb']} GB of swap via agy-vm-optimizer.sh optimize.",
+            "fix_action": "audit",
+            "fix_label": "Run Diagnostic Audit",
+        },
+        {
+            "name": "Root Disk Headroom",
+            "ok": disk["used_pct"] < warn_disk,
+            "description": "Keeps root filesystem usage below warning levels so updates, logs, and swap stay healthy.",
+            "status_detail": f"Root disk (/) is {disk['used_pct']}% used ({disk['avail_gib']} GiB free; warn >= {warn_disk:.0f}%).",
+            "remediation": "Run Deep Clean Disk to clear regenerable npm, npx, pip, apt, and journal caches.",
+            "fix_action": "deep-clean",
+            "fix_label": "Deep Clean Disk",
+        },
+        {
+            "name": "AGY Wall Alert Hook",
+            "ok": wall_hook_ok,
+            "description": "Registers SessionStart/PreInvocation hooks to warn inside active AGY sessions when resources run low.",
+            "status_detail": (
+                "Active in ~/.gemini/config/hooks.json."
+                if wall_hook_ok
+                else "Hook entry missing or disabled in ~/.gemini/config/hooks.json."
+            ),
+            "remediation": "Apply Recommended Limits to register the AGY wall-notification hook.",
+            "fix_action": "apply-recommended",
+            "fix_label": "Apply Guardrails & Hook",
+        },
+        {
+            "name": "No Duplicate Hooks",
+            "ok": bashrc_clean,
+            "description": "Ensures ~/.bashrc does not auto-launch duplicate remote-control daemons alongside systemd.",
+            "status_detail": (
+                "No conflicting autostart snippet found in ~/.bashrc."
+                if bashrc_clean
+                else "Found 'agy remote-control start' in ~/.bashrc alongside systemd user service."
+            ),
+            "remediation": "Remove the 'agy remote-control start' line from ~/.bashrc and rely on systemd.",
+            "fix_action": "audit",
+            "fix_label": "Inspect Startup Hooks",
+        },
     ]
 
     public_items = [{k: v for k, v in it.items() if k != "pending_resolution"} for it in merged]

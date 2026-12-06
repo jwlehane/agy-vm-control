@@ -68,6 +68,14 @@ class TestServerAPI(unittest.TestCase):
         self.assertIn("rationale", payload["system_profile"]["recommended"])
         self.assertIn("effective", payload["system_profile"])
         self.assertNotIn("kanban", payload)
+        self.assertGreaterEqual(len(payload["guardrails"]["items"]), 8)
+        for g in payload["guardrails"]["items"]:
+            self.assertIn("name", g)
+            self.assertIn("ok", g)
+            self.assertTrue(g.get("description"), f"Missing description on guardrail {g}")
+            self.assertTrue(g.get("status_detail"), f"Missing status_detail on guardrail {g}")
+            if not g["ok"]:
+                self.assertTrue(g.get("remediation"), f"Missing remediation on failing guardrail {g}")
 
     def test_dns_rebinding_host_rejected(self) -> None:
         status, _ = self._req("GET", "/api/status", headers={"Host": "evil.example.com"})
