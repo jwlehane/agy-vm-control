@@ -548,6 +548,45 @@
       overflow-wrap: anywhere;
     }
 
+    .detail-bullets {
+      margin: 0.25rem 0 0.1rem;
+      padding-inline-start: 1.15rem;
+      display: grid;
+      gap: 0.22rem;
+      font-size: 0.74rem;
+      font-family: var(--font-mono);
+      color: var(--text);
+    }
+
+    .issue-why-safe {
+      margin: 0.15rem 0 0;
+      padding: 0.4rem 0.6rem;
+      border-radius: 7px;
+      background: color-mix(in srgb, var(--accent) 8%, var(--surface));
+      border: 1px solid color-mix(in srgb, var(--accent) 28%, var(--border));
+      font-size: 0.74rem;
+      color: var(--text);
+    }
+
+    .copy-cmd-row {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: safe center;
+      gap: 0.45rem;
+      margin-block-start: 0.25rem;
+    }
+
+    .copy-cmd-row code {
+      font-family: var(--font-mono);
+      font-size: 0.73rem;
+      padding: 0.2rem 0.45rem;
+      border-radius: 6px;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      color: var(--text);
+      overflow-wrap: anywhere;
+    }
+
     .issue-resolution {
       font-size: 0.76rem;
       color: var(--ok);
@@ -1465,6 +1504,15 @@
           const timeMeta = isOpen
             ? `Opened ${fmtRelTime(it.opened_at)}`
             : `Resolved ${fmtRelTime(it.resolved_at)}`;
+          const bulletsHtml = (Array.isArray(it.bullets) && it.bullets.length)
+            ? `<ul class="detail-bullets">${it.bullets.map((b) => `<li>${escapeHtml(b)}</li>`).join('')}</ul>`
+            : '';
+          const whySafeHtml = (isOpen && it.why_safe)
+            ? `<p class="issue-why-safe"><strong>Context:</strong> ${escapeHtml(it.why_safe)}</p>`
+            : '';
+          const copyCmdHtml = (isOpen && it.copy_cmd)
+            ? `<div class="copy-cmd-row"><code>${escapeHtml(it.copy_cmd)}</code><button type="button" class="btn btn-inline btn-ghost" data-copy-cmd="${escapeHtml(it.copy_cmd)}">Copy</button></div>`
+            : '';
           const resLine = (!isOpen && it.resolution)
             ? `<p class="issue-resolution">✓ ${escapeHtml(it.resolution)}</p>`
             : '';
@@ -1480,6 +1528,9 @@
               <span class="pill" data-tone="${pillTone}"><span class="dot"></span>${pillLabel}</span>
             </div>
             <p class="issue-detail">${escapeHtml(it.detail)}</p>
+            ${bulletsHtml}
+            ${whySafeHtml}
+            ${copyCmdHtml}
             ${resLine}
             <div class="issue-foot">
               <span>${escapeHtml(timeMeta)}</span>
@@ -1505,6 +1556,12 @@
           const badge = g.ok
             ? `<span class="pill" data-tone="ok" style="margin-inline-start:auto;"><span class="dot"></span>PASS</span>`
             : `<span class="pill" data-tone="danger" style="margin-inline-start:auto;"><span class="dot"></span>ACTION NEEDED</span>`;
+          const bulletsHtml = (!g.ok && Array.isArray(g.bullets) && g.bullets.length)
+            ? `<ul class="detail-bullets">${g.bullets.map((b) => `<li>${escapeHtml(b)}</li>`).join('')}</ul>`
+            : '';
+          const copyCmdHtml = (!g.ok && g.copy_cmd)
+            ? `<div class="copy-cmd-row"><code>${escapeHtml(g.copy_cmd)}</code><button type="button" class="btn btn-inline btn-ghost" data-copy-cmd="${escapeHtml(g.copy_cmd)}">Copy</button></div>`
+            : '';
           const fixBtn = (!g.ok && g.fix_action)
             ? `<button type="button" class="btn btn-inline btn-primary" data-fix-action="${escapeHtml(g.fix_action)}" data-fix-label="${escapeHtml(g.fix_label || g.fix_action)}">${escapeHtml(g.fix_label || 'Fix')}</button>`
             : '';
@@ -1518,7 +1575,9 @@
             </div>
             ${g.description ? `<p class="guardrail-desc">${escapeHtml(g.description)}</p>` : ''}
             ${g.status_detail ? `<p class="guardrail-status">${escapeHtml(g.status_detail)}</p>` : ''}
+            ${bulletsHtml}
             ${fixRow}
+            ${copyCmdHtml}
           </div>`;
         }).join('');
       }
@@ -1604,9 +1663,10 @@
         document.getElementById('agy-tree-count').textContent = `${d.agy_trees.length} active`;
         treesEl.innerHTML = d.agy_trees.map((t) => {
           const cwdTag = t.cwd ? ` • ${escapeHtml(t.cwd)}` : '';
+          const ageTag = t.age ? ` • up ${escapeHtml(t.age)}` : '';
           return `<div class="check-item">
           <div class="check-body">
-            <p class="check-title">${escapeHtml(t.kind)}${cwdTag} (PID ${t.pid} • ${escapeHtml(t.tty)})</p>
+            <p class="check-title">${escapeHtml(t.kind)}${cwdTag} (PID ${t.pid} • ${escapeHtml(t.tty)}${ageTag})</p>
             <p class="check-detail">RSS ${t.rss_mib} MiB • ${escapeHtml(t.cmd)}</p>
           </div>
           <span class="pill" data-tone="${escapeHtml(t.tone)}">${escapeHtml(t.heap_cap)}</span>
@@ -1826,6 +1886,18 @@
 
     document.getElementById('clear-resolved-btn').addEventListener('click', () => {
       dismissIssue({ all_resolved: true });
+    });
+
+    document.addEventListener('click', async (e) => {
+      const copyBtn = e.target.closest('button[data-copy-cmd]');
+      if (!copyBtn) return;
+      const cmd = copyBtn.dataset.copyCmd || '';
+      try {
+        await navigator.clipboard.writeText(cmd);
+        const prev = copyBtn.textContent;
+        copyBtn.textContent = 'Copied!';
+        setTimeout(() => { copyBtn.textContent = prev; }, 1400);
+      } catch (_) {}
     });
 
     document.getElementById('guardrails-drawer')?.addEventListener('toggle', (e) => {

@@ -336,6 +336,28 @@ def _parse_ls_port(ls_addr: str) -> int | None:
     return port if 1 <= port <= 65535 else None
 
 
+def _fmt_age(elapsed_s: int | None) -> str:
+    if elapsed_s is None or elapsed_s < 0:
+        return ""
+    if elapsed_s < 60:
+        return f"{elapsed_s}s"
+    mins = elapsed_s // 60
+    if mins < 60:
+        return f"{mins}m"
+    hrs = mins // 60
+    if hrs < 24:
+        return f"{hrs}h {mins % 60}m"
+    days = hrs // 24
+    return f"{days}d {hrs % 24}h"
+
+
+def _fmt_started(elapsed_s: int | None) -> str:
+    if elapsed_s is None or elapsed_s < 0:
+        return ""
+    ts = datetime.fromtimestamp(max(0.0, time.time() - elapsed_s), tz=timezone.utc)
+    return ts.strftime("%b %d %H:%M UTC")
+
+
 def collect_cgroup_and_processes() -> Dict[str, Any]:
     cur_b = int(read_text(CGROUP_DIR / "memory.current", "0") or "0")
     high_raw = read_text(CGROUP_DIR / "memory.high", "max")
@@ -346,7 +368,7 @@ def collect_cgroup_and_processes() -> Dict[str, Any]:
     cg_procs = set(read_text(CGROUP_DIR / "cgroup.procs").split())
 
     ps_res = subprocess.run(
-        ["ps", "-eo", "pid,ppid,tty,stat,rss,pmem,args", "--sort=-rss"],
+        ["ps", "-eo", "pid,ppid,tty,stat,rss,pmem,etimes,args", "--sort=-rss"],
         capture_output=True,
         text=True,
         timeout=5,
@@ -358,11 +380,22 @@ def collect_cgroup_and_processes() -> Dict[str, Any]:
     procs_by_pid: Dict[int, Dict[str, Any]] = {}
     children_by_ppid: Dict[int, List[int]] = {}
 
-    for line in ps_res.stdout.splitlines()[1:]:
-        parts = line.strip().split(None, 6)
-        if len(parts) < 7:
-            continue
-        pid_s, ppid_s, tty, stat, rss_kb_s, pmem, cmd = parts
+    ps_lines = ps_res.stdout.splitlines()
+    has_etimes = bool(ps_lines and "ELAPSED" in ps_lines[0].upper())
+
+    for line in ps_lines[1:]:
+        if has_etimes:
+            parts = line.strip().split(None, 7)
+            if len(parts) < 8:
+                continue
+            pid_s, ppid_s, tty, stat, rss_kb_s, pmem, etimes_s, cmd = parts
+            elapsed_s = int(etimes_s) if etimes_s.isdigit() else None
+        else:
+            parts = line.strip().split(None, 6)
+            if len(parts) < 7:
+                continue
+            pid_s, ppid_s, tty, stat, rss_kb_s, pmem, cmd = parts
+            elapsed_s = None
         try:
             pid_i = int(pid_s)
             ppid_i = int(ppid_s)
@@ -379,6 +412,9 @@ def collect_cgroup_and_processes() -> Dict[str, Any]:
             "rss_kb": rss_kb_i,
             "rss_mib": round(rss_kb_i / 1024, 1),
             "pmem": pmem,
+            "elapsed_s": elapsed_s,
+            "age": _fmt_age(elapsed_s),
+            "started": _fmt_started(elapsed_s),
             "cmd": cmd,
         }
         ps_rows.append(row)
@@ -461,6 +497,8 @@ def collect_cgroup_and_processes() -> Dict[str, Any]:
         stat = row["stat"]
         rss_mib = row["rss_mib"]
         pmem = row["pmem"]
+        age = row["age"]
+        started = row["started"]
         cmd = row["cmd"]
         clean_cmd = sanitize_cmd(cmd)
 
@@ -493,7 +531,7 @@ def collect_cgroup_and_processes() -> Dict[str, Any]:
                 cwd_name = ""
             if not has_cap:
                 uncapped_agy.append(pid)
-                uncapped_agy_details.append({"pid": pid, "tty": tty, "cwd": cwd_name})
+                uncapped_agy_details.append({"pid": pid, "tty": tty, "cwd": cwd_name, "age": age, "started": started})
             if "remote-control serve" in cmd:
                 headless_agy_count += 1
                 kind = "Headless Remote-Control Daemon"
@@ -502,12 +540,16 @@ def collect_cgroup_and_processes() -> Dict[str, Any]:
             else:
                 kind = "Interactive CLI Session"
             if stat.startswith("T"):
-                suspended_agy.append({"pid": pid, "rss_mib": rss_mib, "cmd": clean_cmd[:60]})
+                suspended_agy.append(
+                    {"pid": pid, "tty": tty, "cwd": cwd_name, "age": age, "started": started, "rss_mib": rss_mib, "cmd": clean_cmd[:60]}
+                )
             agy_trees.append(
                 {
                     "pid": pid_i,
                     "tty": tty,
                     "cwd": cwd_name,
+                    "age": age,
+                    "started": started,
                     "rss_mib": rss_mib,
                     "kind": kind,
                     "cmd": clean_cmd[:100],
@@ -524,6 +566,8 @@ def collect_cgroup_and_processes() -> Dict[str, Any]:
             sc_entry = {
                 "pid": pid_i,
                 "tty": tty,
+                "age": age,
+                "started": started,
                 "rss_mib": tree_rss_mib,
                 "tree_rss_mib": tree_rss_mib,
                 "tree_pids": tree_pids,
@@ -533,12 +577,12 @@ def collect_cgroup_and_processes() -> Dict[str, Any]:
                 "is_stale": is_stale,
                 "kind": f"GUI Sidecar: {display_name}",
                 "cmd": sanitize_cmd(
-                    f"{sidecar_id or display_name} • LS :{ls_port if ls_port else '?'} • {len(tree_pids)} proc(s)"
+                    f"{sidecar_id or display_name} • Language Server :{ls_port if ls_port else '?'} • {len(tree_pids)} proc(s)"
                 )[:100],
                 "heap_cap": (
-                    f"Stale (LS :{ls_port} dead)"
+                    f"Stale (Port {ls_port} Closed)"
                     if is_stale
-                    else (f"Active (LS :{ls_port})" if ls_port else "Active")
+                    else (f"Active (Port {ls_port})" if ls_port else "Active")
                 ),
                 "tone": "warn" if is_stale else "ok",
             }
@@ -601,6 +645,8 @@ def collect_cgroup_and_processes() -> Dict[str, Any]:
                     "pid": pid_i,
                     "tty": tty,
                     "cwd": cwd_name,
+                    "age": age,
+                    "started": started,
                     "rss_mib": tree_rss_mib,
                     "tree_pids": tree_pids,
                     "is_remote_control": is_rc,
@@ -616,7 +662,9 @@ def collect_cgroup_and_processes() -> Dict[str, Any]:
                 }
                 claude_sessions.append(c_entry)
                 if stat.startswith("T"):
-                    suspended_claude.append({"pid": pid, "tty": tty, "cwd": cwd_name, "rss_mib": tree_rss_mib, "cmd": clean_cmd[:60]})
+                    suspended_claude.append(
+                        {"pid": pid, "tty": tty, "cwd": cwd_name, "age": age, "started": started, "rss_mib": tree_rss_mib, "cmd": clean_cmd[:60]}
+                    )
                 agy_trees.append(c_entry)
 
         if (
@@ -792,11 +840,20 @@ def sync_issues_and_guardrails(
     if cp["suspended_agy"]:
         pids = ",".join(sorted(x["pid"] for x in cp["suspended_agy"]))
         total_mib = round(sum(x["rss_mib"] for x in cp["suspended_agy"]), 1)
+        bullets = [
+            f"{x.get('tty', '?')}{' • ' + x['cwd'] if x.get('cwd') else ''} • PID {x['pid']}"
+            f"{' • started ' + x['started'] + ' (' + x['age'] + ' ago)' if x.get('started') else ''}"
+            f" • {x['rss_mib']} MiB • {x['cmd']}"
+            for x in cp["suspended_agy"]
+        ]
         fp = f"suspended_agy:{pids}"
         active_detectors[fp] = {
             "severity": "warn",
-            "title": f"Suspended (Ctrl+Z) AGY session holding {total_mib} MiB RAM",
-            "detail": f"Stopped T-state PID(s): {pids}. Suspended sessions hold V8/Go heap + child MCPs without progressing.",
+            "title": f"{len(cp['suspended_agy'])} suspended (Ctrl+Z) AGY session(s) holding {total_mib} MiB RAM",
+            "detail": "Process state is Linux T (Stopped via Ctrl+Z). It is frozen in the background and not making progress while holding RAM.",
+            "bullets": bullets,
+            "why_safe": "If you still need this session, switch to its terminal tab and run 'fg' to resume it. Otherwise, Reap closes it cleanly and frees its RAM.",
+            "copy_cmd": "fg",
             "fix_action": "reap",
             "fix_label": "Reap Suspended Sessions",
             "auto_resolution": f"Suspended AGY PID(s) {pids} reaped (~{total_mib} MiB freed).",
@@ -804,16 +861,21 @@ def sync_issues_and_guardrails(
 
     if cp.get("suspended_claude"):
         pids = ",".join(sorted(x["pid"] for x in cp["suspended_claude"]))
-        labels = ", ".join(
-            f"{x.get('tty', '?')} ({x['cwd'] + ', ' if x.get('cwd') else ''}PID {x['pid']})"
-            for x in cp["suspended_claude"]
-        )
         total_mib = round(sum(x["rss_mib"] for x in cp["suspended_claude"]), 1)
+        bullets = [
+            f"{x.get('tty', '?')}{' • ' + x['cwd'] if x.get('cwd') else ''} • PID {x['pid']}"
+            f"{' • started ' + x['started'] + ' (' + x['age'] + ' ago)' if x.get('started') else ''}"
+            f" • {x['rss_mib']} MiB • {x['cmd']}"
+            for x in cp["suspended_claude"]
+        ]
         fp = f"suspended_claude:{pids}"
         active_detectors[fp] = {
             "severity": "warn",
-            "title": f"Suspended (Ctrl+Z) Claude session holding {total_mib} MiB RAM",
-            "detail": f"Stopped T-state Claude session(s): {labels}. Suspended sessions pin Node heap + child MCPs in RAM.",
+            "title": f"{len(cp['suspended_claude'])} suspended (Ctrl+Z) Claude session(s) holding {total_mib} MiB RAM",
+            "detail": "Linux reports state T (Stopped via Ctrl+Z) — the session is frozen in the background and cannot respond until resumed or closed.",
+            "bullets": bullets,
+            "why_safe": "Want to keep it? Switch to its terminal tab and type 'fg' to resume. Don't need it anymore? Click Reap to close it and free RAM.",
+            "copy_cmd": "fg",
             "fix_action": "reap",
             "fix_label": "Reap Suspended Sessions",
             "auto_resolution": f"Suspended Claude PID(s) {pids} reaped (~{total_mib} MiB freed).",
@@ -823,11 +885,14 @@ def sync_issues_and_guardrails(
         pids = ",".join(sorted(x["pid"] for x in cp["orphan_mcps"]))
         names = ", ".join(f"{x['name']}({x['pid']})" for x in cp["orphan_mcps"])
         total_mib = round(sum(x["rss_mib"] for x in cp["orphan_mcps"]), 1)
+        bullets = [f"{x['name']} • PID {x['pid']} • {x['rss_mib']} MiB • orphaned (PPID 1, no TTY)" for x in cp["orphan_mcps"]]
         fp = f"orphan_mcps:{pids}"
         active_detectors[fp] = {
             "severity": "warn",
-            "title": f"{len(cp['orphan_mcps'])} detached orphan MCP server(s) leaking {total_mib} MiB",
-            "detail": f"Orphaned to PID 1 (TTY=?): {names}. Left behind when a prior terminal closed abruptly.",
+            "title": f"{len(cp['orphan_mcps'])} detached orphan MCP server(s) holding {total_mib} MiB",
+            "detail": "Parent CLI session exited abruptly and left background MCP servers attached to PID 1 with no controlling terminal.",
+            "bullets": bullets,
+            "why_safe": "Safe to reap: these MCP servers have no parent agent session (PPID=1, TTY=?) and cannot be reached by any active session.",
             "fix_action": "reap",
             "fix_label": "Reap Orphan MCPs",
             "auto_resolution": f"Reaped {len(cp['orphan_mcps'])} orphan MCP process(es) ({names}, ~{total_mib} MiB freed).",
@@ -835,16 +900,20 @@ def sync_issues_and_guardrails(
 
     if cp.get("stale_sidecars"):
         pids = ",".join(sorted(str(x["pid"]) for x in cp["stale_sidecars"]))
-        names = ", ".join(
-            f"{x['display_name']} (PID {x['pid']}, dead LS :{x['ls_port']}, {x['tree_rss_mib']} MiB)"
-            for x in cp["stale_sidecars"]
-        )
         total_mib = round(sum(x["tree_rss_mib"] for x in cp["stale_sidecars"]), 1)
+        bullets = [
+            f"{x['display_name']} • PID {x['pid']}"
+            f"{' • started ' + x['started'] + ' (' + x['age'] + ' ago)' if x.get('started') else ''}"
+            f" • {x['tree_rss_mib']} MiB • Language Server port {x['ls_port']} closed"
+            for x in cp["stale_sidecars"]
+        ]
         fp = f"stale_sidecars:{pids}"
         active_detectors[fp] = {
             "severity": "warn",
             "title": f"{len(cp['stale_sidecars'])} stale Antigravity GUI sidecar(s) holding {total_mib} MiB",
-            "detail": f"Attached to non-listening language server port(s): {names}.",
+            "detail": "Each sidecar was launched for an older Antigravity GUI Language Server whose local TCP port is no longer listening.",
+            "bullets": bullets,
+            "why_safe": "Safe to reap: nothing is listening on those Language Server ports, so the GUI can never reach these sidecars again. Active GUI sidecars on live ports are untouched.",
             "fix_action": "reap-sidecars",
             "fix_label": "Reap Stale Sidecars",
             "auto_resolution": f"Reaped {len(cp['stale_sidecars'])} stale Antigravity GUI sidecar(s) (~{total_mib} MiB freed).",
@@ -960,6 +1029,9 @@ def sync_issues_and_guardrails(
                     or it.get("severity") != det["severity"]
                     or it.get("fix_action") != det["fix_action"]
                     or it.get("fix_label") != det["fix_label"]
+                    or it.get("bullets") != det.get("bullets")
+                    or it.get("why_safe") != det.get("why_safe")
+                    or it.get("copy_cmd") != det.get("copy_cmd")
                     or it.get("pending_resolution") != det["auto_resolution"]
                 ):
                     it["title"] = det["title"]
@@ -967,6 +1039,9 @@ def sync_issues_and_guardrails(
                     it["severity"] = det["severity"]
                     it["fix_action"] = det["fix_action"]
                     it["fix_label"] = det["fix_label"]
+                    it["bullets"] = det.get("bullets") or []
+                    it["why_safe"] = det.get("why_safe") or ""
+                    it["copy_cmd"] = det.get("copy_cmd") or ""
                     it["pending_resolution"] = det["auto_resolution"]
                     changed = True
             else:
@@ -978,6 +1053,9 @@ def sync_issues_and_guardrails(
                     "severity": det["severity"],
                     "title": det["title"],
                     "detail": det["detail"],
+                    "bullets": det.get("bullets") or [],
+                    "why_safe": det.get("why_safe") or "",
+                    "copy_cmd": det.get("copy_cmd") or "",
                     "resolution": None,
                     "pending_resolution": det["auto_resolution"],
                     "opened_at": ts,
@@ -1019,6 +1097,8 @@ def sync_issues_and_guardrails(
     headless_cnt = cp["cgroup"]["headless_agy_count"]
     mcp_cnt = cp["cgroup"]["headless_mcp_count"]
 
+    heap_bullets: List[str] = []
+    heap_copy_cmd = ""
     if heap_alias_ok and not uncapped_pids:
         heap_detail = f"Shell exports --max-old-space-size={rec_heap_mb} and all active agy sessions have a heap cap."
         heap_remediation = ""
@@ -1030,22 +1110,21 @@ def sync_issues_and_guardrails(
         heap_fix_action = "apply-recommended"
         heap_fix_label = "Apply Recommended Limits"
     else:
-        details = cp.get("uncapped_agy_details") or [{"pid": p, "tty": "?", "cwd": ""} for p in uncapped_pids]
-        labels = []
-        for item in details[:6]:
-            loc = f"{item['cwd']}, " if item.get("cwd") else ""
-            labels.append(f"{item.get('tty', '?')} ({loc}PID {item['pid']})")
-        session_list = ", ".join(labels) + ("..." if len(details) > 6 else "")
+        details = cp.get("uncapped_agy_details") or [{"pid": p, "tty": "?", "cwd": "", "age": "", "started": ""} for p in uncapped_pids]
+        heap_bullets = [
+            f"{item.get('tty', '?')}{' • ' + item['cwd'] if item.get('cwd') else ''} • PID {item['pid']}"
+            f"{' • started ' + item['started'] + ' (' + item['age'] + ' ago)' if item.get('started') else ''}"
+            for item in details
+        ]
         heap_detail = (
             f"Shell config is set, but {len(uncapped_pids)} running agy session(s) started before "
-            f"NODE_OPTIONS was exported: {session_list}."
+            f"NODE_OPTIONS was exported:"
         )
         heap_remediation = (
-            "In each listed terminal tab, exit agy (Ctrl+D twice) and run: "
-            "source ~/.bash_aliases && agy --continue "
-            "(live interactive tabs cannot be safely respawned from a background daemon; "
-            "newly opened tabs inherit NODE_OPTIONS automatically)."
+            "In each terminal tab listed above, press Ctrl+D twice to exit agy, then paste the command below "
+            "(live interactive tabs cannot be respawned from a background daemon; new tabs inherit NODE_OPTIONS automatically)."
         )
+        heap_copy_cmd = "source ~/.bash_aliases && agy --continue"
         heap_fix_action = None
         heap_fix_label = None
 
@@ -1094,7 +1173,9 @@ def sync_issues_and_guardrails(
             "ok": heap_alias_ok and not uncapped_pids,
             "description": "Caps Node/V8 heap size via NODE_OPTIONS so MCP servers garbage-collect before exhausting RAM.",
             "status_detail": heap_detail,
+            "bullets": heap_bullets,
             "remediation": heap_remediation,
+            "copy_cmd": heap_copy_cmd,
             "fix_action": heap_fix_action,
             "fix_label": heap_fix_label,
         },
