@@ -348,5 +348,63 @@ class TestReapSidecarsSafety(unittest.TestCase):
         self.assertNotIn((8002, signal.SIGKILL), killed)
 
 
+class TestClaudeSessions(unittest.TestCase):
+    def test_claude_rc_and_suspended_detection(self) -> None:
+        ps_lines = [
+            "  PID  PPID TTY      STAT   RSS %MEM COMMAND",
+            " 9001     1 pts/3    Sl+  102400  1.0 claude -rc",
+            " 9002  9001 pts/3    Sl    51200  0.5 node /home/u/.npm/_npx/mcp/index.js",
+            " 9003     1 pts/4    Tl    32768  0.3 claude --continue",
+            " 9004     1 ?        Sl    65536  0.6 claude -p summarize",
+        ]
+        fake_ps = subprocess.CompletedProcess(args=["ps"], returncode=0, stdout="\n".join(ps_lines) + "\n", stderr="")
+
+        def fake_read_text(path: Path, default: str = "") -> str:
+            s = str(path)
+            if s == "/proc/9001/environ":
+                return "NODE_OPTIONS=--max-old-space-size=3072\x00"
+            if s in ("/proc/9003/environ", "/proc/9004/environ"):
+                return "PATH=/usr/bin\x00"
+            return default
+
+        def fake_readlink(path: str) -> str:
+            if path == "/proc/9001/cwd":
+                return "/home/u/projects/agent-board"
+            if path == "/proc/9003/cwd":
+                return "/home/u/projects/demo"
+            raise OSError("no cwd")
+
+        with (
+            patch.object(server.subprocess, "run", return_value=fake_ps),
+            patch.object(server, "read_text", side_effect=fake_read_text),
+            patch.object(server, "collect_listening_ports", return_value=set()),
+            patch.object(server.os, "readlink", side_effect=fake_readlink),
+        ):
+            cp = server.collect_cgroup_and_processes()
+
+        self.assertEqual(cp["claude_sessions"], {"total": 3, "remote_control": 1, "suspended": 1})
+        by_pid = {t["pid"]: t for t in cp["agy_trees"]}
+        self.assertEqual(by_pid[9001]["kind"], "Claude Remote Control")
+        self.assertEqual(by_pid[9001]["cwd"], "agent-board")
+        self.assertEqual(by_pid[9001]["rss_mib"], 150.0)
+        self.assertEqual(by_pid[9001]["tone"], "ok")
+
+        self.assertEqual(by_pid[9003]["kind"], "Suspended (Ctrl+Z) Claude Session")
+        self.assertEqual(by_pid[9003]["tone"], "warn")
+        self.assertEqual(by_pid[9004]["kind"], "Claude Headless Worker")
+
+        # Verify suspended_claude opens a ledger issue
+        with tempfile.TemporaryDirectory() as tmp:
+            state_dir = Path(tmp)
+            ledger_path = state_dir / "issues_ledger.json"
+            with patch.object(server, "STATE_DIR", state_dir), patch.object(server, "LEDGER_PATH", ledger_path):
+                ms = {"ram": {"used_pct": 40.0, "used_gib": 3.0, "total_gib": 8.0, "avail_gib": 5.0, "psi_some_avg10": "0.00"}, "swap": {"total_gib": 8.0}}
+                disk = {"used_pct": 40.0, "used_gib": 12.0, "total_gib": 30.0, "avail_gib": 18.0}
+                prof = {"ram_total_gib": 8.0, "recommended": {"warn_ram_pct": 80.0, "danger_ram_pct": 90.0, "warn_disk_pct": 85.0, "danger_disk_pct": 92.0, "swap_low_gib": 4.0, "swap_target_gb": 8, "heap_cap_mb": 3072, "memory_high_mb": 4096, "memory_max_mb": 5500}, "effective": {"heap_cap_mb": 3072, "memory_high_mb": 4096, "memory_max_mb": 5500}}
+                bundle = server.sync_issues_and_guardrails(ms=ms, disk=disk, profile=prof, cp=cp, active_rc=True, bashrc_clean=True, heap_alias_ok=True, wall_hook_ok=True)
+                fps = [it["fingerprint"] for it in bundle["issues"] if it["status"] == "open"]
+                self.assertIn("suspended_claude:9003", fps)
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -1185,7 +1185,7 @@
           </button>
         </div>
         <div class="card-header" style="margin-block-start: 0.35rem;">
-          <h2>Active Antigravity Sessions &amp; GUI Sidecars</h2>
+          <h2>Active Agent Sessions &amp; GUI Sidecars</h2>
           <span class="sub" id="agy-tree-count">0 active</span>
         </div>
         <div class="checks-list" id="agy-trees-container"></div>
@@ -1297,7 +1297,7 @@
       <div class="help-body">
         <section class="help-section">
           <h4>1. Purpose &amp; Architecture</h4>
-          <p>AGY &amp; VM Memory Control monitors memory, swap, cgroup, and disk health on Linux VMs running both the Antigravity CLI (<code>agy</code>) and Antigravity GUI/IDE sidecars &amp; language servers. Multiple interactive CLI sessions, Node-based MCP servers, and detached GUI sidecars can exceed VM memory limits and trigger kernel out-of-memory (OOM) freezes.</p>
+          <p>AGY &amp; VM Memory Control monitors memory, swap, cgroup, and disk health on Linux VMs running the Antigravity CLI (<code>agy</code>), Antigravity GUI/IDE sidecars &amp; language servers, and any auto-detected peer AI agents (such as Claude Code / Claude Remote Control) sharing the same VM. Multiple interactive sessions, Node-based MCP servers, and detached GUI sidecars can exceed VM memory limits and trigger kernel out-of-memory (OOM) freezes.</p>
           <p id="help-host-limits">This host enforces three safeguards sized automatically to detected RAM: an isolated zero-MCP headless profile (<code>agy-headless</code>), a Node V8 heap cap (<code>NODE_OPTIONS</code>), and systemd cgroup v2 limits (<code>MemoryHigh</code> / <code>MemoryMax</code>). Open <strong>Review Headroom</strong> in the System Profile card to inspect the exact calculation or raise limits within safe bounds.</p>
         </section>
 

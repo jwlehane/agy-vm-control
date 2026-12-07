@@ -33,6 +33,31 @@ shift || true
 
 case "$CMD" in
   status)
+    if [[ "${1:-}" == "--json" ]]; then
+      python3 - "$REPO_DIR/app" << 'PYEOF'
+import json, sys
+sys.path.insert(0, sys.argv[1])
+import server as srv
+
+d = srv.collect_status()
+summary = {
+    "hostname": d["hostname"],
+    "uptime": d["uptime"],
+    "load_avg": d["load_avg"],
+    "ram": d["ram"],
+    "swap": d["swap"],
+    "disk": d["disk"],
+    "cgroup": d["cgroup"],
+    "gui_sidecars": d["gui_sidecars"],
+    "claude_sessions": d["claude_sessions"],
+    "issues_summary": d["issues_summary"],
+    "tier": d["system_profile"]["recommended"]["tier"],
+    "effective_limits": d["system_profile"]["effective"],
+}
+print(json.dumps(summary, indent=2))
+PYEOF
+      exit 0
+    fi
     echo "=== AGY VM Status ($(hostname)) ==="
     free -h
     echo ""
@@ -154,7 +179,7 @@ PYEOF
     ;;
 
   *)
-    echo "Usage: agy-vm-clean {status|reap|reap-sidecars|disk|deep-clean|restart-rc|audit|prune-agy [--apply]|probe|headroom [--show|--heap N --high N --max N|--reset]|apply|wall-test}"
+    echo "Usage: agy-vm-clean {status [--json]|reap|reap-sidecars|disk|deep-clean|restart-rc|audit|prune-agy [--apply]|probe|headroom [--show|--heap N --high N --max N|--reset]|apply|wall-test}"
     exit 1
     ;;
 esac

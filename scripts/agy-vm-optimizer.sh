@@ -293,12 +293,12 @@ run_reap() {
   free -h
   echo ""
 
-  SUSP_AGY=$(ps -eo pid=,stat=,comm= | awk '$2 ~ /^T/ && $3 ~ /agy/ {print $1}')
-  if [[ -n "$SUSP_AGY" ]]; then
-    echo "Killing suspended (Ctrl+Z / T-state) agy PIDs: $SUSP_AGY"
-    echo "$SUSP_AGY" | xargs -r kill -9 2>/dev/null || true
+  SUSP_AGENTS=$(ps -eo pid=,stat=,comm= | awk '$2 ~ /^T/ && ($3 ~ /agy/ || $3 == "claude") {print $1}')
+  if [[ -n "$SUSP_AGENTS" ]]; then
+    echo "Killing suspended (Ctrl+Z / T-state) agent PIDs (agy/claude): $SUSP_AGENTS"
+    echo "$SUSP_AGENTS" | xargs -r kill -9 2>/dev/null || true
   else
-    echo "No suspended agy processes found."
+    echo "No suspended agy or claude processes found."
   fi
 
   CHROME_PIDS=$(pgrep -f "chrome-devtools-mcp/chrome-profile" || true)

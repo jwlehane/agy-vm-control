@@ -444,6 +444,8 @@ def collect_cgroup_and_processes() -> Dict[str, Any]:
     agy_trees: List[Dict[str, Any]] = []
     gui_sidecars: List[Dict[str, Any]] = []
     stale_sidecars: List[Dict[str, Any]] = []
+    claude_sessions: List[Dict[str, Any]] = []
+    suspended_claude: List[Dict[str, Any]] = []
     headless_mcp_count = 0
     headless_agy_count = 0
     suspended_agy: List[Dict[str, Any]] = []
@@ -569,6 +571,53 @@ def collect_cgroup_and_processes() -> Dict[str, Any]:
                         "tone": "warn" if stat.startswith("T") else "ok",
                     }
                 )
+            elif (
+                exe_base == "claude"
+                or (
+                    exe_base in ("node", "nodejs")
+                    and ("@anthropic-ai/claude-code" in cmd or "/claude-code/cli.js" in cmd)
+                )
+            ):
+                env_raw = read_text(Path(f"/proc/{pid}/environ"))
+                has_cap = "--max-old-space-size=" in env_raw
+                try:
+                    cwd_full = os.readlink(f"/proc/{pid}/cwd")
+                    cwd_name = Path(cwd_full).name or cwd_full
+                except OSError:
+                    cwd_name = ""
+                cmd_tokens = cmd.split()
+                is_rc = any(tok in ("remote-control", "-rc", "--remote-control") for tok in cmd_tokens)
+                is_print = any(tok in ("-p", "--print") for tok in cmd_tokens)
+                if stat.startswith("T"):
+                    c_kind = "Suspended (Ctrl+Z) Claude Session"
+                elif is_rc:
+                    c_kind = "Claude Remote Control"
+                elif is_print:
+                    c_kind = "Claude Headless Worker"
+                else:
+                    c_kind = "Claude Code CLI Session"
+                tree_pids, tree_rss_mib = _collect_subtree(pid_i)
+                c_entry = {
+                    "pid": pid_i,
+                    "tty": tty,
+                    "cwd": cwd_name,
+                    "rss_mib": tree_rss_mib,
+                    "tree_pids": tree_pids,
+                    "is_remote_control": is_rc,
+                    "is_suspended": stat.startswith("T"),
+                    "kind": c_kind,
+                    "cmd": clean_cmd[:100],
+                    "heap_cap": (
+                        "Suspended (T)"
+                        if stat.startswith("T")
+                        else (f"Heap Cap {EXPECTED_HEAP_MB}M" if has_cap else "Uncapped")
+                    ),
+                    "tone": "warn" if (stat.startswith("T") or not has_cap) else "ok",
+                }
+                claude_sessions.append(c_entry)
+                if stat.startswith("T"):
+                    suspended_claude.append({"pid": pid, "tty": tty, "cwd": cwd_name, "rss_mib": tree_rss_mib, "cmd": clean_cmd[:60]})
+                agy_trees.append(c_entry)
 
         if (
             ppid == "1"
@@ -625,6 +674,12 @@ def collect_cgroup_and_processes() -> Dict[str, Any]:
         "gui_sidecars": {
             "total": len(gui_sidecars),
             "stale": len(stale_sidecars),
+        },
+        "suspended_claude": suspended_claude,
+        "claude_sessions": {
+            "total": len(claude_sessions),
+            "remote_control": sum(1 for x in claude_sessions if x["is_remote_control"]),
+            "suspended": len(suspended_claude),
         },
     }
 
@@ -745,6 +800,23 @@ def sync_issues_and_guardrails(
             "fix_action": "reap",
             "fix_label": "Reap Suspended Sessions",
             "auto_resolution": f"Suspended AGY PID(s) {pids} reaped (~{total_mib} MiB freed).",
+        }
+
+    if cp.get("suspended_claude"):
+        pids = ",".join(sorted(x["pid"] for x in cp["suspended_claude"]))
+        labels = ", ".join(
+            f"{x.get('tty', '?')} ({x['cwd'] + ', ' if x.get('cwd') else ''}PID {x['pid']})"
+            for x in cp["suspended_claude"]
+        )
+        total_mib = round(sum(x["rss_mib"] for x in cp["suspended_claude"]), 1)
+        fp = f"suspended_claude:{pids}"
+        active_detectors[fp] = {
+            "severity": "warn",
+            "title": f"Suspended (Ctrl+Z) Claude session holding {total_mib} MiB RAM",
+            "detail": f"Stopped T-state Claude session(s): {labels}. Suspended sessions pin Node heap + child MCPs in RAM.",
+            "fix_action": "reap",
+            "fix_label": "Reap Suspended Sessions",
+            "auto_resolution": f"Suspended Claude PID(s) {pids} reaped (~{total_mib} MiB freed).",
         }
 
     if cp["orphan_mcps"]:
@@ -1166,6 +1238,7 @@ def collect_status() -> Dict[str, Any]:
         "guardrails": issue_bundle["guardrails"],
         "agy_trees": cp["agy_trees"],
         "gui_sidecars": cp["gui_sidecars"],
+        "claude_sessions": cp["claude_sessions"],
         "top_processes": cp["top_processes"],
     }
 

@@ -235,6 +235,8 @@ python3 -m unittest discover -s tests -v
 
 ## Companion Tools
 
+- **Multi-Agent Auto-Detection (Claude Code / Claude RC):** If Claude Code (`claude`, `claude -rc` / `claude remote-control`, or `claude -p`) is running on the same VM, it is automatically tracked in **Active Agent Sessions & GUI Sidecars** (with workspace folder, subtree RSS, `NODE_OPTIONS` heap cap status, and suspended `Ctrl+Z` reaping) and exposed in `/api/status` (`claude_sessions`) with zero clutter when Claude is not present.
+- **External Orchestrator / Board Admission Gating:** External task boards or schedulers can query `GET http://127.0.0.1:8765/api/status` or run `agy-vm-clean status --json` to inspect live RAM, PSI, swap, disk, and open issue counts before dispatching new agent workers.
 - **`agy-sync`** *(optional)*: A separate companion tool for synchronizing Antigravity configurations, skills, and add-ons across multiple machines. If `agy-sync` is detected on `$PATH` (or in `~/.local/bin/agy-sync`), `agy-vm-control` automatically enables a read-only **Check Add-on Sync** (`agy-sync --dry-run`) action in the dashboard.
 
 ---
