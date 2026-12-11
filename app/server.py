@@ -51,6 +51,7 @@ DAEMON_UNIT = os.environ.get("AGY_DAEMON_UNIT", "antigravity-cli-daemon.service"
 SYSTEM_PROFILE: Dict[str, Any] = probe_system(STATE_DIR)
 EXPECTED_HEAP_MB = os.environ.get("AGY_HEAP_CAP_MB") or str(SYSTEM_PROFILE["effective"]["heap_cap_mb"])
 CSRF_TOKEN = secrets.token_hex(24)
+SERVER_BOOT_ID = secrets.token_hex(8)
 MAX_RESOLVED_HISTORY = 25
 LEDGER_LOCK = threading.Lock()
 WALL_WATCHDOG_INTERVAL_S = int(os.environ.get("AGY_WALL_INTERVAL_S", "20"))
@@ -1304,6 +1305,7 @@ def collect_status() -> Dict[str, Any]:
 
     return {
         "hostname": socket.gethostname(),
+        "server_boot_id": SERVER_BOOT_ID,
         "uptime": uptime_str,
         "kernel": os.uname().release,
         "load_avg": load_avg,
@@ -1341,6 +1343,18 @@ class DashboardHandler(BaseHTTPRequestHandler):
         host_hdr = (self.headers.get("Host") or "").strip().lower()
         return bool(re.fullmatch(r"(?:127\.0\.0\.1|localhost)(?::\d{1,5})?", host_hdr))
 
+    def _check_same_origin(self) -> bool:
+        sec_fetch_site = (self.headers.get("Sec-Fetch-Site") or "").strip().lower()
+        if sec_fetch_site and sec_fetch_site not in ("same-origin", "none"):
+            return False
+        origin = (self.headers.get("Origin") or "").strip().lower()
+        if origin:
+            m = re.fullmatch(r"https?://((?:127\.0\.0\.1|localhost)(?::\d{1,5})?)", origin)
+            host_hdr = (self.headers.get("Host") or "").strip().lower()
+            if not m or m.group(1) != host_hdr:
+                return False
+        return True
+
     def do_GET(self) -> None:
         if not self._check_host():
             self._send_bytes(HTTPStatus.FORBIDDEN, "text/plain; charset=utf-8", b"Forbidden host")
@@ -1348,7 +1362,12 @@ class DashboardHandler(BaseHTTPRequestHandler):
 
         path = self.path.split("?", 1)[0]
         if path in ("/", "/index.html"):
-            html = (APP_DIR / "index.html").read_text(encoding="utf-8").replace("__CSRF_TOKEN__", CSRF_TOKEN)
+            html = (
+                (APP_DIR / "index.html")
+                .read_text(encoding="utf-8")
+                .replace("__CSRF_TOKEN__", CSRF_TOKEN)
+                .replace("__SERVER_BOOT_ID__", SERVER_BOOT_ID)
+            )
             self._send_bytes(HTTPStatus.OK, "text/html; charset=utf-8", html.encode("utf-8"))
         elif path == "/icon.svg":
             self._send_bytes(HTTPStatus.OK, "image/svg+xml", (APP_DIR / "icon.svg").read_bytes())
@@ -1361,6 +1380,16 @@ class DashboardHandler(BaseHTTPRequestHandler):
         elif path == "/api/status":
             payload = json.dumps(collect_status()).encode("utf-8")
             self._send_bytes(HTTPStatus.OK, "application/json; charset=utf-8", payload)
+        elif path == "/api/csrf":
+            if not self._check_same_origin():
+                self._send_bytes(
+                    HTTPStatus.FORBIDDEN,
+                    "application/json; charset=utf-8",
+                    b'{"ok":false,"output":"Cross-origin request forbidden"}',
+                )
+                return
+            payload = json.dumps({"csrf_token": CSRF_TOKEN, "server_boot_id": SERVER_BOOT_ID}).encode("utf-8")
+            self._send_bytes(HTTPStatus.OK, "application/json; charset=utf-8", payload)
         else:
             self._send_bytes(HTTPStatus.NOT_FOUND, "text/plain; charset=utf-8", b"Not found")
 
@@ -1369,9 +1398,23 @@ class DashboardHandler(BaseHTTPRequestHandler):
         if not self._check_host():
             self._send_bytes(HTTPStatus.FORBIDDEN, "text/plain; charset=utf-8", b"Forbidden host")
             return
+        if not self._check_same_origin():
+            self._send_bytes(
+                HTTPStatus.FORBIDDEN,
+                "application/json; charset=utf-8",
+                b'{"ok":false,"output":"Cross-origin request forbidden"}',
+            )
+            return
         token = self.headers.get("X-AGY-Token") or ""
         if not hmac.compare_digest(token, CSRF_TOKEN):
-            self._send_bytes(HTTPStatus.FORBIDDEN, "application/json", b'{"ok":false,"output":"Invalid CSRF token"}')
+            err_body = json.dumps(
+                {
+                    "ok": False,
+                    "code": "csrf_invalid",
+                    "output": "Invalid CSRF token — dashboard service restarted; reload the page or retry.",
+                }
+            ).encode("utf-8")
+            self._send_bytes(HTTPStatus.FORBIDDEN, "application/json; charset=utf-8", err_body)
             return
 
         try:

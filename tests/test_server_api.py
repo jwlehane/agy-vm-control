@@ -66,12 +66,14 @@ class TestServerAPI(unittest.TestCase):
         self.assertEqual(status, 200)
         text = html.decode("utf-8")
         self.assertIn(self.server_mod.CSRF_TOKEN, text)
+        self.assertIn(self.server_mod.SERVER_BOOT_ID, text)
         self.assertIn("Review Headroom", text)
         self.assertNotIn("X-GB-Token", text)
 
         status, body = self._req("GET", "/api/status")
         self.assertEqual(status, 200)
         payload = json.loads(body.decode("utf-8"))
+        self.assertEqual(payload.get("server_boot_id"), self.server_mod.SERVER_BOOT_ID)
         self.assertIn("ram", payload)
         self.assertIn("swap", payload)
         self.assertIn("disk", payload)
@@ -104,12 +106,46 @@ class TestServerAPI(unittest.TestCase):
 
     def test_csrf_enforced_on_post_endpoints(self) -> None:
         for path in ("/api/action", "/api/issues/dismiss", "/api/headroom"):
-            status, _ = self._req("POST", path, body={})
+            status, body = self._req("POST", path, body={})
             self.assertEqual(status, 403, f"Expected 403 without CSRF token on {path}")
+            err = json.loads(body.decode("utf-8"))
+            self.assertEqual(err.get("code"), "csrf_invalid")
+            self.assertIn("Invalid CSRF token", err.get("output", ""))
             status_legacy, _ = self._req(
                 "POST", path, body={}, headers={"X-GB-Token": self.server_mod.CSRF_TOKEN}
             )
             self.assertEqual(status_legacy, 403, f"Expected 403 for legacy X-GB-Token on {path}")
+
+    def test_csrf_refresh_and_same_origin_enforcement(self) -> None:
+        status, body = self._req("GET", "/api/csrf")
+        self.assertEqual(status, 200)
+        payload = json.loads(body.decode("utf-8"))
+        self.assertEqual(payload.get("csrf_token"), self.server_mod.CSRF_TOKEN)
+        self.assertEqual(payload.get("server_boot_id"), self.server_mod.SERVER_BOOT_ID)
+
+        status, _ = self._req(
+            "GET",
+            "/api/csrf",
+            headers={
+                "Sec-Fetch-Site": "same-origin",
+                "Origin": f"http://127.0.0.1:{self.port}",
+            },
+        )
+        self.assertEqual(status, 200)
+
+        bad_origin_headers = [
+            {"Sec-Fetch-Site": "cross-site"},
+            {"Sec-Fetch-Site": "same-site"},
+            {"Origin": "https://evil.example.com"},
+            {"Origin": "http://localhost:3000"},
+        ]
+        for hdrs in bad_origin_headers:
+            status, _ = self._req("GET", "/api/csrf", headers=hdrs)
+            self.assertEqual(status, 403, f"Expected 403 on GET /api/csrf for {hdrs}")
+
+            post_hdrs = {"X-AGY-Token": self.server_mod.CSRF_TOKEN, **hdrs}
+            status_post, _ = self._req("POST", "/api/action", body={"action": "audit"}, headers=post_hdrs)
+            self.assertEqual(status_post, 403, f"Expected 403 on POST /api/action for {hdrs}")
 
     def test_action_allowlist_and_headroom_validation(self) -> None:
         auth = {"X-AGY-Token": self.server_mod.CSRF_TOKEN}

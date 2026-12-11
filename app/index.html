@@ -1382,7 +1382,8 @@
   </dialog>
 
   <script type="module">
-    const CSRF_TOKEN = "__CSRF_TOKEN__";
+    let csrfToken = "__CSRF_TOKEN__";
+    let serverBootId = "__SERVER_BOOT_ID__";
     const historyPoints = [];
     const MAX_POINTS = 36;
     let showOpenOnly = false;
@@ -1589,6 +1590,9 @@
         if (!res.ok) throw new Error(`HTTP ${res.status}`);
         const d = await res.json();
         lastPayload = d;
+        if (d.server_boot_id && d.server_boot_id !== serverBootId) {
+          syncCsrfToken().catch(() => {});
+        }
 
         document.title = `${d.hostname} — AGY & VM Control`;
         document.getElementById('host-subtitle').textContent =
@@ -1691,15 +1695,40 @@
       }
     }
 
-    async function dismissIssue(payload) {
-      await fetch('/api/issues/dismiss', {
+    async function syncCsrfToken() {
+      const res = await fetch('/api/csrf', { cache: 'no-store' });
+      if (!res.ok) throw new Error(`CSRF refresh failed (HTTP ${res.status})`);
+      const data = await res.json();
+      if (data.csrf_token) csrfToken = data.csrf_token;
+      if (data.server_boot_id) serverBootId = data.server_boot_id;
+      return csrfToken;
+    }
+
+    async function postJson(url, payload) {
+      const send = () => fetch(url, {
         method: 'POST',
+        cache: 'no-store',
         headers: {
           'Content-Type': 'application/json',
-          'X-AGY-Token': CSRF_TOKEN,
+          'X-AGY-Token': csrfToken,
         },
         body: JSON.stringify(payload),
       });
+      let res = await send();
+      if (res.status === 403) {
+        try {
+          const errData = await res.clone().json();
+          if (errData?.code === 'csrf_invalid' || (errData?.output || '').includes('Invalid CSRF token')) {
+            await syncCsrfToken();
+            res = await send();
+          }
+        } catch (_) {}
+      }
+      return res;
+    }
+
+    async function dismissIssue(payload) {
+      await postJson('/api/issues/dismiss', payload);
       await refreshStatus();
     }
 
@@ -1714,14 +1743,7 @@
       const buttons = document.querySelectorAll('button[data-action], button[data-fix-action]');
       buttons.forEach((b) => { b.disabled = true; });
       try {
-        const res = await fetch('/api/action', {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            'X-AGY-Token': CSRF_TOKEN,
-          },
-          body: JSON.stringify({ action: actionName }),
-        });
+        const res = await postJson('/api/action', { action: actionName });
         const data = await res.json();
         out.textContent = data.output || '(no output)';
         status.textContent = data.ok
@@ -1824,14 +1846,7 @@
       statusEl.dataset.tone = 'ok';
       statusEl.textContent = 'Applying limits and reloading systemd...';
       try {
-        const res = await fetch('/api/headroom', {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            'X-AGY-Token': CSRF_TOKEN,
-          },
-          body: JSON.stringify(payload),
-        });
+        const res = await postJson('/api/headroom', payload);
         const data = await res.json();
         if (!res.ok || !data.ok) {
           statusEl.dataset.tone = 'danger';
