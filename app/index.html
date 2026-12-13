@@ -1555,7 +1555,9 @@
         const ordered = [...d.guardrails.items].sort((a, b) => Number(a.ok) - Number(b.ok));
         document.getElementById('guardrails-container').innerHTML = ordered.map((g) => {
           const badge = g.ok
-            ? `<span class="pill" data-tone="ok" style="margin-inline-start:auto;"><span class="dot"></span>PASS</span>`
+            ? (g.advisory
+              ? `<span class="pill" data-tone="ok" style="margin-inline-start:auto;"><span class="dot"></span>INFO</span>`
+              : `<span class="pill" data-tone="ok" style="margin-inline-start:auto;"><span class="dot"></span>PASS</span>`)
             : `<span class="pill" data-tone="danger" style="margin-inline-start:auto;"><span class="dot"></span>ACTION NEEDED</span>`;
           const bulletsHtml = (!g.ok && Array.isArray(g.bullets) && g.bullets.length)
             ? `<ul class="detail-bullets">${g.bullets.map((b) => `<li>${escapeHtml(b)}</li>`).join('')}</ul>`
@@ -1614,16 +1616,20 @@
         document.getElementById('swap-ness').textContent = String(d.swap.swappiness);
 
         setRing('cg-ring', d.cgroup.pct_of_max, 'cg-pct', toneForPct(d.cgroup.pct_of_max, 65, 85));
-        document.getElementById('cg-sub').textContent =
-          d.cgroup.caps_enforced ? `Cap: ${d.cgroup.high_gib}G / ${d.cgroup.max_gib}G` : 'Uncapped';
+        const isCgV1 = d.cgroup.cgroup_version === 1;
+        document.getElementById('cg-sub').textContent = isCgV1
+          ? 'Legacy cgroups v1 (NODE_OPTIONS + swap)'
+          : (d.cgroup.caps_enforced ? `Cap: ${d.cgroup.high_gib}G / ${d.cgroup.max_gib}G` : 'Uncapped');
         document.getElementById('cg-cur').textContent = `${d.cgroup.current_mib} MiB`;
-        document.getElementById('cg-caps').textContent = `${d.cgroup.high_gib}G / ${d.cgroup.max_gib}G`;
+        document.getElementById('cg-caps').textContent = isCgV1 ? 'v1 (N/A)' : `${d.cgroup.high_gib}G / ${d.cgroup.max_gib}G`;
         document.getElementById('cg-mcps').textContent = String(d.cgroup.headless_mcp_count);
 
         // Capability-aware optional buttons
         document.getElementById('btn-agy-sync').hidden = !d.capabilities?.agy_sync;
         document.getElementById('slot4-label').textContent = 'RC Service';
-        document.getElementById('slot4-value').textContent = d.cgroup.service_active ? 'active' : 'stopped';
+        document.getElementById('slot4-value').textContent = d.cgroup.daemon_installed === false
+          ? (d.cgroup.worker_timer_active ? 'worker-only' : 'not enabled')
+          : (d.cgroup.service_active ? 'active' : 'stopped');
 
         // Probed System Profile & Memory Headroom
         if (d.system_profile && d.system_profile.recommended) {
