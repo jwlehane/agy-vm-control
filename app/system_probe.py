@@ -49,6 +49,11 @@ def read_meminfo() -> Dict[str, int]:
     return mem
 
 
+def detect_cgroup_version(cgroup_root: Path = Path("/sys/fs/cgroup")) -> int:
+    """Detect whether the host uses unified cgroups v2 (2) or legacy cgroups v1 (1)."""
+    return 2 if (cgroup_root / "cgroup.controllers").is_file() else 1
+
+
 def collect_disk_usage(mount_path: str = "/") -> Dict[str, Any]:
     try:
         st = os.statvfs(mount_path)
@@ -234,6 +239,7 @@ def probe_system(state_dir: Path | None = None) -> Dict[str, Any]:
     swap_total_mib = mem.get("SwapTotal", 0) // 1024
     disk = collect_disk_usage("/")
     cpu_count = os.cpu_count() or 1
+    cgroup_version = detect_cgroup_version()
     recs = compute_recommendations(total_ram_mib, swap_total_mib, disk["total_gib"])
 
     overrides = load_headroom_overrides(state_dir)
@@ -248,6 +254,7 @@ def probe_system(state_dir: Path | None = None) -> Dict[str, Any]:
         "hostname": socket.gethostname(),
         "probed_at": now_iso(),
         "cpu_count": cpu_count,
+        "cgroup_version": cgroup_version,
         "ram_total_mib": total_ram_mib,
         "ram_total_gib": round(total_ram_mib / 1024.0, 2),
         "swap_total_mib": swap_total_mib,

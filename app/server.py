@@ -37,7 +37,12 @@ REPO_DIR = APP_DIR.parent
 if str(APP_DIR) not in sys.path:
     sys.path.insert(0, str(APP_DIR))
 
-from system_probe import apply_recommended_guardrails, collect_disk_usage, probe_system  # noqa: E402
+from system_probe import (  # noqa: E402
+    apply_recommended_guardrails,
+    collect_disk_usage,
+    detect_cgroup_version,
+    probe_system,
+)
 REAL_HOME = Path(os.environ.get("AGY_CONTROL_USER_HOME") or Path.home())
 UID = os.getuid()
 
@@ -48,6 +53,7 @@ LEDGER_PATH = STATE_DIR / "issues_ledger.json"
 HOST = os.environ.get("AGY_CONTROL_HOST", "127.0.0.1")
 PORT = int(os.environ.get("AGY_CONTROL_PORT", "8765"))
 DAEMON_UNIT = os.environ.get("AGY_DAEMON_UNIT", "antigravity-cli-daemon.service")
+WORKER_TIMER_UNIT = os.environ.get("AGY_WORKER_TIMER_UNIT", "agent-board-worker.timer")
 SYSTEM_PROFILE: Dict[str, Any] = probe_system(STATE_DIR)
 EXPECTED_HEAP_MB = os.environ.get("AGY_HEAP_CAP_MB") or str(SYSTEM_PROFILE["effective"]["heap_cap_mb"])
 CSRF_TOKEN = secrets.token_hex(24)
@@ -733,6 +739,50 @@ def collect_cgroup_and_processes() -> Dict[str, Any]:
     }
 
 
+def is_user_unit_installed(unit_name: str) -> bool:
+    """Return True if a systemd --user unit file is installed on this host."""
+    if shutil.which("systemctl"):
+        try:
+            res = subprocess.run(
+                ["systemctl", "--user", "list-unit-files", unit_name],
+                capture_output=True,
+                text=True,
+                timeout=4,
+                check=False,
+            )
+            if res.returncode == 0:
+                return any(
+                    line.strip().split()[:1] == [unit_name]
+                    for line in (res.stdout or "").splitlines()
+                )
+        except Exception:
+            pass
+    candidate_paths = (
+        REAL_HOME / ".config/systemd/user" / unit_name,
+        Path("/etc/systemd/user") / unit_name,
+        Path("/usr/lib/systemd/user") / unit_name,
+        Path("/lib/systemd/user") / unit_name,
+    )
+    return any(p.is_file() or p.is_symlink() for p in candidate_paths)
+
+
+def is_user_unit_active(unit_name: str) -> bool:
+    """Return True if a systemd --user unit is currently active."""
+    if not shutil.which("systemctl"):
+        return False
+    try:
+        res = subprocess.run(
+            ["systemctl", "--user", "is-active", unit_name],
+            capture_output=True,
+            text=True,
+            timeout=4,
+            check=False,
+        )
+        return res.stdout.strip() == "active"
+    except Exception:
+        return False
+
+
 def is_wall_hook_installed() -> bool:
     hooks_path = REAL_HOME / ".gemini/config/hooks.json"
     if not hooks_path.is_file():
@@ -827,6 +877,10 @@ def sync_issues_and_guardrails(
     bashrc_clean: bool,
     heap_alias_ok: bool,
     wall_hook_ok: bool,
+    daemon_installed: bool = True,
+    worker_timer_active: bool = False,
+    worker_timer_installed: bool = False,
+    cgroup_version: int | None = None,
 ) -> Dict[str, Any]:
     """Evaluate live machine issues, reconcile open->resolved transitions, and persist ledger."""
     active_detectors: Dict[str, Dict[str, Any]] = {}
@@ -837,6 +891,8 @@ def sync_issues_and_guardrails(
     danger_disk = float(rec.get("danger_disk_pct", 92.0))
     swap_low_gib = float(rec.get("swap_low_gib", 4.0))
     rec_heap_mb = int(profile.get("effective", rec).get("heap_cap_mb", 3072))
+    if cgroup_version is None:
+        cgroup_version = int(profile.get("cgroup_version", cp.get("cgroup", {}).get("cgroup_version", 2)))
 
     if cp["suspended_agy"]:
         pids = ",".join(sorted(x["pid"] for x in cp["suspended_agy"]))
@@ -953,7 +1009,7 @@ def sync_issues_and_guardrails(
             "auto_resolution": "AGY wall-notification hook installed and active.",
         }
 
-    if not active_rc or cp["cgroup"]["headless_agy_count"] != 1:
+    if daemon_installed and (not active_rc or cp["cgroup"]["headless_agy_count"] != 1):
         active_detectors["live:headless_rc"] = {
             "severity": "danger",
             "title": f"Headless daemon ({DAEMON_UNIT}) not running cleanly",
@@ -963,7 +1019,7 @@ def sync_issues_and_guardrails(
             "auto_resolution": f"{DAEMON_UNIT} restored to single active headless instance.",
         }
 
-    if active_rc and not cp["cgroup"]["caps_enforced"]:
+    if cgroup_version >= 2 and daemon_installed and active_rc and not cp["cgroup"]["caps_enforced"]:
         active_detectors["live:cgroup_caps"] = {
             "severity": "danger",
             "title": "Cgroup v2 MemoryHigh/MemoryMax guardrails missing on headless service",
@@ -1129,8 +1185,27 @@ def sync_issues_and_guardrails(
         heap_fix_action = None
         heap_fix_label = None
 
-    guardrails = [
-        {
+    if not daemon_installed:
+        worker_note = ""
+        if worker_timer_active:
+            worker_note = f" ({WORKER_TIMER_UNIT} is active)"
+        elif worker_timer_installed:
+            worker_note = f" ({WORKER_TIMER_UNIT} installed, inactive)"
+        headless_guardrail = {
+            "name": "Single Headless Service",
+            "ok": True,
+            "advisory": True,
+            "description": "Ensures exactly one remote-control daemon is running with no duplicate instances.",
+            "status_detail": (
+                f"Remote Control daemon not enabled (interactive/worker-only mode{worker_note}). "
+                "Run `agy remote-control start` if you want remote mobile/web control."
+            ),
+            "remediation": "",
+            "fix_action": None,
+            "fix_label": None,
+        }
+    else:
+        headless_guardrail = {
             "name": "Single Headless Service",
             "ok": active_rc and headless_cnt == 1,
             "description": "Ensures exactly one remote-control daemon is running with no duplicate instances.",
@@ -1142,8 +1217,38 @@ def sync_issues_and_guardrails(
             "remediation": f"Restart {DAEMON_UNIT} to restore a single clean headless instance.",
             "fix_action": "restart-rc",
             "fix_label": "Restart Headless Service",
-        },
-        {
+        }
+
+    if cgroup_version == 1:
+        cgroup_guardrail = {
+            "name": "Cgroup Memory Caps",
+            "ok": True,
+            "advisory": True,
+            "description": "Enforces systemd cgroup v2 MemoryHigh and MemoryMax ceilings on the headless daemon.",
+            "status_detail": (
+                "Host uses legacy cgroups v1 — systemd MemoryHigh/MemoryMax ceilings are unavailable; "
+                "relying on NODE_OPTIONS + swap. Upgrading to Baguette Linux enables cgroups v2."
+            ),
+            "remediation": "",
+            "fix_action": None,
+            "fix_label": None,
+        }
+    elif not daemon_installed and not cp["cgroup"]["caps_enforced"]:
+        cgroup_guardrail = {
+            "name": "Cgroup Memory Caps",
+            "ok": True,
+            "advisory": True,
+            "description": "Enforces systemd cgroup v2 MemoryHigh and MemoryMax ceilings on the headless daemon.",
+            "status_detail": (
+                f"Cgroups v2 available (target: {eff_high_mb}M / {eff_max_mb}M); "
+                f"ceilings will enforce once {DAEMON_UNIT} is enabled."
+            ),
+            "remediation": "",
+            "fix_action": None,
+            "fix_label": None,
+        }
+    else:
+        cgroup_guardrail = {
             "name": "Cgroup Memory Caps",
             "ok": cp["cgroup"]["caps_enforced"],
             "description": "Enforces systemd cgroup v2 MemoryHigh and MemoryMax ceilings on the headless daemon.",
@@ -1155,7 +1260,11 @@ def sync_issues_and_guardrails(
             "remediation": "Apply Recommended Limits to install the systemd cgroup drop-in and restart the daemon.",
             "fix_action": "apply-recommended",
             "fix_label": "Apply Recommended Limits",
-        },
+        }
+
+    guardrails = [
+        headless_guardrail,
+        cgroup_guardrail,
         {
             "name": "Zero Headless Chrome/MCPs",
             "ok": mcp_cnt == 0,
@@ -1273,16 +1382,11 @@ def collect_status() -> Dict[str, Any]:
     profile = probe_system(STATE_DIR)
     wall_hook_ok = is_wall_hook_installed()
 
-    active_rc = (
-        subprocess.run(
-            ["systemctl", "--user", "is-active", DAEMON_UNIT],
-            capture_output=True,
-            text=True,
-            timeout=4,
-            check=False,
-        ).stdout.strip()
-        == "active"
-    )
+    daemon_installed = is_user_unit_installed(DAEMON_UNIT)
+    active_rc = is_user_unit_active(DAEMON_UNIT)
+    worker_timer_installed = is_user_unit_installed(WORKER_TIMER_UNIT)
+    worker_timer_active = is_user_unit_active(WORKER_TIMER_UNIT)
+    cgroup_version = int(profile.get("cgroup_version") or detect_cgroup_version())
     bashrc_clean = "agy remote-control start" not in read_text(REAL_HOME / ".bashrc")
     aliases_txt = read_text(REAL_HOME / ".bash_aliases") + "\n" + read_text(REAL_HOME / ".bashrc")
     heap_alias_ok = "--max-old-space-size=" in aliases_txt
@@ -1301,6 +1405,10 @@ def collect_status() -> Dict[str, Any]:
         bashrc_clean=bashrc_clean,
         heap_alias_ok=heap_alias_ok,
         wall_hook_ok=wall_hook_ok,
+        daemon_installed=daemon_installed,
+        worker_timer_active=worker_timer_active,
+        worker_timer_installed=worker_timer_installed,
+        cgroup_version=cgroup_version,
     )
 
     return {
@@ -1315,7 +1423,14 @@ def collect_status() -> Dict[str, Any]:
         "disk": disk,
         "system_profile": profile,
         "wall_hook_installed": wall_hook_ok,
-        "cgroup": {**cp["cgroup"], "service_active": active_rc},
+        "cgroup": {
+            **cp["cgroup"],
+            "service_active": active_rc,
+            "daemon_installed": daemon_installed,
+            "worker_timer_installed": worker_timer_installed,
+            "worker_timer_active": worker_timer_active,
+            "cgroup_version": cgroup_version,
+        },
         "issues": issue_bundle["issues"],
         "issues_summary": issue_bundle["issues_summary"],
         "guardrails": issue_bundle["guardrails"],
